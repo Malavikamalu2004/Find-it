@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { Link, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert, SafeAreaView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
@@ -33,7 +34,8 @@ export default function SignUpScreen() {
     try {
       setLoading(true);
       await signUp(email, password, email.split('@')[0]);
-      // Navigation will be handled by auth state change
+      // Navigate to home screen after successful signup
+      router.replace('/home');
     } catch (error: any) {
       Alert.alert('Error', error.message);
     } finally {
@@ -45,7 +47,8 @@ export default function SignUpScreen() {
     try {
       setLoading(true);
       await signInWithGoogle();
-      // Navigation will be handled by auth state change
+      // Navigate to home screen after successful signup
+      router.replace('/home');
     } catch (error: any) {
       Alert.alert('Error', error.message);
     } finally {
@@ -57,6 +60,14 @@ export default function SignUpScreen() {
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
       
+      {/* Back Button */}
+      <TouchableOpacity 
+        style={styles.backButton} 
+        onPress={() => router.back()}
+      >
+        <Ionicons name="chevron-back" size={28} color="#000" />
+      </TouchableOpacity>
+
       {/* Form */}
       <View style={styles.form}>
         <Text style={styles.title}>Sign Up to Create your Account</Text>
@@ -158,7 +169,11 @@ export default function SignUpScreen() {
           onPress={handleGoogleSignUp} 
           disabled={loading}
         >
-          <Ionicons name="logo-google" size={20} color="#DB4437" style={styles.googleIcon} />
+          <Image
+            source={require('../assets/google.png')}
+            style={styles.googleIconImage}
+            contentFit="contain"
+          />
           <Text style={styles.googleButtonText}>Sign In with Google</Text>
         </TouchableOpacity>
 
@@ -181,10 +196,20 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#ffffff',
   },
+  backButton: {
+    position: 'absolute',
+    top: 50,
+    left: 20,
+    zIndex: 10,
+    padding: 8,
+  },
   form: {
     flex: 1,
     paddingHorizontal: 24,
-    paddingTop: 80,
+    justifyContent: 'center',
+    maxWidth: 500,
+    width: '100%',
+    alignSelf: 'center',
   },
   title: {
     fontSize: 32,
@@ -266,7 +291,9 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingVertical: 16,
   },
-  googleIcon: {
+  googleIconImage: {
+    width: 20,
+    height: 20,
     marginRight: 12,
   },
   googleButtonText: {

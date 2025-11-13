@@ -11,9 +11,9 @@ export default function SplashScreen() {
   const scaleAnim = useRef(new Animated.Value(0.9)).current;
 
   useEffect(() => {
-    
+    // Start animations
     Animated.sequence([
-      
+      // Fade in and slide up title with scale
       Animated.parallel([
         Animated.timing(fadeAnim, {
           toValue: 1,
@@ -114,12 +114,12 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     justifyContent: 'center',
-    alignItems: 'center',
     paddingHorizontal: 32,
   },
   textContainer: {
-    alignItems: 'center',
-    marginBottom: 80,
+    alignItems: 'flex-start',
+    width: '100%',
+    marginBottom: 120,
   },
   title: {
     fontSize: 56,
@@ -137,7 +137,7 @@ const styles = StyleSheet.create({
   description: {
     fontSize: 16,
     color: '#666',
-    textAlign: 'center',
+    textAlign: 'left',
     lineHeight: 24,
     maxWidth: 320,
   },
