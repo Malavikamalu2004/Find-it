@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { Link, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, SafeAreaView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../contexts/AuthContext';
 
 export default function SignInScreen() {
@@ -22,8 +23,11 @@ export default function SignInScreen() {
     try {
       setLoading(true);
       await signIn(email, password);
+      // Explicitly navigate to home after successful sign in
+      router.replace('/home');
     } catch (error: any) {
-      Alert.alert('Error', error.message);
+      console.error('Sign in error:', error);
+      Alert.alert('Error', error.message || 'Failed to sign in. Please check your credentials.');
     } finally {
       setLoading(false);
     }
@@ -33,118 +37,131 @@ export default function SignInScreen() {
     try {
       setLoading(true);
       await signInWithGoogle();
+      // Navigate to home screen after successful signin
+      router.replace('/home');
     } catch (error: any) {
-      Alert.alert('Error', error.message);
+      console.error('Google sign in error:', error);
+      Alert.alert('Error', error.message || 'Google Sign In not available yet. Please use email/password.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
       
-      {/* Back Button */}
-      <TouchableOpacity 
-        style={styles.backButton} 
-        onPress={() => router.back()}
+      <KeyboardAvoidingView 
+        style={styles.keyboardView}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <Ionicons name="chevron-back" size={28} color="#000" />
-      </TouchableOpacity>
-
-      {/* Form */}
-      <View style={styles.form}>
-        <Text style={styles.title}>Sign in to your Account</Text>
-        
-        {/* Email Field */}
-        <View style={styles.inputContainer}>
-          <TextInput
-            style={styles.input}
-            placeholder="Email"
-            placeholderTextColor="#999"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            autoCorrect={false}
-            value={email}
-            onChangeText={setEmail}
-          />
-        </View>
-
-        {/* Password Field */}
-        <View style={styles.inputContainer}>
-          <View style={styles.passwordContainer}>
-            <TextInput
-              style={styles.passwordInput}
-              placeholder="Password"
-              placeholderTextColor="#999"
-              secureTextEntry={!showPassword}
-              autoCapitalize="none"
-              autoCorrect={false}
-              value={password}
-              onChangeText={setPassword}
-            />
-            <TouchableOpacity 
-              style={styles.eyeIcon}
-              onPress={() => setShowPassword(!showPassword)}
-            >
-              <Ionicons 
-                name={showPassword ? "eye" : "eye-off"} 
-                size={20} 
-                color="#999" 
-              />
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* Forgot password */}
-        <View style={styles.forgotPasswordContainer}>
-          <TouchableOpacity>
-            <Text style={styles.forgotPassword}>Forgot Password ?</Text>
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+          <ScrollView 
+            contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
+          >
+          {/* Back Button */}
+          <TouchableOpacity 
+            style={styles.backButton} 
+            onPress={() => router.back()}
+          >
+            <Ionicons name="chevron-back" size={28} color="#000" />
           </TouchableOpacity>
-        </View>
 
-        {/* Log In Button */}
-        <TouchableOpacity 
-          style={styles.loginButton} 
-          onPress={handleSignIn} 
-          disabled={loading}
-        >
-          <Text style={styles.loginButtonText}>
-            {loading ? 'Signing In...' : 'Log In'}
-          </Text>
-        </TouchableOpacity>
+          {/* Form */}
+          <View style={styles.form}>
+            <Text style={styles.title}>Sign in to your Account</Text>
+            
+            {/* Email Field */}
+            <View style={styles.inputContainer}>
+              <TextInput
+                style={styles.input}
+                placeholder="Email"
+                placeholderTextColor="#999"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                value={email}
+                onChangeText={setEmail}
+              />
+            </View>
 
-        {/* Divider */}
-        <View style={styles.divider}>
-          <View style={styles.dividerLine} />
-          <Text style={styles.dividerText}>Or</Text>
-          <View style={styles.dividerLine} />
-        </View>
+            {/* Password Field */}
+            <View style={styles.inputContainer}>
+              <View style={styles.passwordContainer}>
+                <TextInput
+                  style={styles.passwordInput}
+                  placeholder="Password"
+                  placeholderTextColor="#999"
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  value={password}
+                  onChangeText={setPassword}
+                />
+                <TouchableOpacity 
+                  style={styles.eyeIcon}
+                  onPress={() => setShowPassword(!showPassword)}
+                >
+                  <Ionicons 
+                    name={showPassword ? "eye" : "eye-off"} 
+                    size={20} 
+                    color="#999" 
+                  />
+                </TouchableOpacity>
+              </View>
+            </View>
 
-        {/* Google Sign In Button */}
-        <TouchableOpacity 
-          style={styles.googleButton} 
-          onPress={handleGoogleSignIn} 
-          disabled={loading}
-        >
-          <Image
-            source={require('../assets/google.png')}
-            style={styles.googleIcon}
-            contentFit="contain"
-          />
-          <Text style={styles.googleButtonText}>Sign In with Google</Text>
-        </TouchableOpacity>
+            {/* Forgot password */}
+            <View style={styles.forgotPasswordContainer}>
+              <TouchableOpacity>
+                <Text style={styles.forgotPassword}>Forgot Password ?</Text>
+              </TouchableOpacity>
+            </View>
 
-        {/* Sign Up Link */}
-        <View style={styles.signUpContainer}>
-          <Text style={styles.signUpText}>Don't have an account? </Text>
-          <Link href="/signup" asChild>
-            <TouchableOpacity>
-              <Text style={styles.signUpLink}>Sign Up</Text>
+            {/* Log In Button */}
+            <TouchableOpacity 
+              style={styles.loginButton} 
+              onPress={handleSignIn} 
+              disabled={loading}
+            >
+              <Text style={styles.loginButtonText}>
+                {loading ? 'Signing In...' : 'Log In'}
+              </Text>
             </TouchableOpacity>
-          </Link>
-        </View>
-      </View>
+
+            {/* Divider */}
+            <View style={styles.divider}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>Or</Text>
+              <View style={styles.dividerLine} />
+            </View>
+
+            {/* Google Sign In Button */}
+            <TouchableOpacity 
+              style={styles.googleButton} 
+              onPress={handleGoogleSignIn} 
+              disabled={loading}
+            >
+              <Image
+                source={require('../assets/google.png')}
+                style={styles.googleIcon}
+                contentFit="contain"
+              />
+              <Text style={styles.googleButtonText}>Sign In with Google</Text>
+            </TouchableOpacity>
+
+            {/* Sign Up Link */}
+            <View style={styles.signUpContainer}>
+              <Text style={styles.signUpText}>Don't have an account? </Text>
+              <TouchableOpacity onPress={() => router.push('/signup')}>
+                <Text style={styles.signUpLink}>Sign Up</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+          </ScrollView>
+        </TouchableWithoutFeedback>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -154,9 +171,15 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#ffffff',
   },
+  keyboardView: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+  },
   backButton: {
     position: 'absolute',
-    top: 50,
+    top: 20,
     left: 20,
     zIndex: 10,
     padding: 8,
@@ -164,6 +187,8 @@ const styles = StyleSheet.create({
   form: {
     flex: 1,
     paddingHorizontal: 24,
+    paddingTop: 80,
+    paddingBottom: 40,
     justifyContent: 'center',
     maxWidth: 500,
     width: '100%',

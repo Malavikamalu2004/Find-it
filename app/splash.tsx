@@ -1,7 +1,8 @@
 // app/splash.tsx
 import { useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
-import { Animated, SafeAreaView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Animated, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 export default function SplashScreen() {
   const router = useRouter();
@@ -13,7 +14,6 @@ export default function SplashScreen() {
   useEffect(() => {
     // Start animations
     Animated.sequence([
-      // Fade in and slide up title with scale
       Animated.parallel([
         Animated.timing(fadeAnim, {
           toValue: 1,
@@ -32,7 +32,6 @@ export default function SplashScreen() {
           useNativeDriver: true,
         }),
       ]),
-      // Fade in button after a slight delay
       Animated.timing(buttonAnim, {
         toValue: 1,
         duration: 600,
@@ -61,9 +60,8 @@ export default function SplashScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
-      
       <View style={styles.content}>
         <Animated.View 
           style={[
@@ -113,13 +111,14 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
-    justifyContent: 'center',
+    justifyContent: 'flex-end',
     paddingHorizontal: 32,
+    paddingBottom: 100,
   },
   textContainer: {
     alignItems: 'flex-start',
     width: '100%',
-    marginBottom: 120,
+    marginBottom: 210,
   },
   title: {
     fontSize: 56,
