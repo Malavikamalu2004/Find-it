@@ -1,6 +1,5 @@
 // config/firebase.ts
 import { initializeApp } from "firebase/app";
-import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 
 // Your web app's Firebase configuration
@@ -17,10 +16,17 @@ const firebaseConfig = {
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
 
-// Initialize Auth
-const auth = getAuth(app);
+// Initialize Auth with persistence
+import ReactNativeAsyncStorage from '@react-native-async-storage/async-storage';
+// @ts-ignore
+import { getReactNativePersistence, initializeAuth } from 'firebase/auth';
+
+const auth = initializeAuth(app, {
+  // @ts-ignore
+  persistence: getReactNativePersistence(ReactNativeAsyncStorage)
+});
 
 // Initialize Firestore
 const db = getFirestore(app);
 
-export { app, auth, db };
+export { app, auth, db, firebaseConfig };

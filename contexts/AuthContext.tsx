@@ -1,14 +1,17 @@
 // contexts/AuthContext.tsx
 import { useRouter, useSegments } from 'expo-router';
 import {
+  ConfirmationResult,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  signInWithPhoneNumber,
   signOut,
   updateProfile,
   User
 } from 'firebase/auth';
 import { createContext, useContext, useEffect, useState } from 'react';
+import { Alert } from 'react-native';
 import { auth } from '../config/firebase';
 
 interface AuthContextType {
@@ -16,9 +19,15 @@ interface AuthContextType {
   signUp: (email: string, password: string, name: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
+  signInWithPhone: (phoneNumber: string, appVerifier: any) => Promise<ConfirmationResult>;
   logout: () => Promise<void>;
   loading: boolean;
 }
+
+// Configure Google Sign-In
+// GoogleSignin.configure({
+//   webClientId: '1098464139513-kofnc0j5g6lo9urett2r7lka9ckn1fuk.apps.googleusercontent.com', // Get this from Firebase Console -> Authentication -> Sign-in method -> Google
+// });
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 
@@ -75,9 +84,57 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInWithGoogle = async () => {
-    // Google Sign In implementation for React Native requires additional setup
-    // You'll need to install @react-native-google-signin/google-signin
-    throw new Error('Google Sign In not implemented yet. Please use email/password for now.');
+    Alert.alert(
+      'Google Sign-In Required Native Build',
+      'Google Sign-In cannot run in Expo Go. Please run a development build (npx expo run:ios or npx expo run:android) to test this feature.\n\nUncomment the GoogleSignin code in AuthContext.tsx when running natively.'
+    );
+    /* 
+    // UNCOMMENT THIS BLOCK WHEN RUNNING NATIVELY
+    try {
+      // Check if your device supports Google Play
+      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      
+      // Get the users ID token
+      const signInResult = await GoogleSignin.signIn();
+      
+      // Try the new style of getting the idToken (if available in the result object directly)
+      // or fall back to the old way if needed, but usually signIn() returns the user object which contains idToken
+      let idToken = signInResult.data?.idToken;
+      
+      if (!idToken) {
+        throw new Error('No ID token found');
+      }
+  
+      // Create a Google credential with the token
+      const googleCredential = GoogleAuthProvider.credential(idToken);
+  
+      // Sign-in the user with the credential
+      await signInWithCredential(auth, googleCredential);
+    } catch (error: any) {
+      if (error.code === statusCodes.SIGN_IN_CANCELLED) {
+        // user cancelled the login flow
+        console.log('User cancelled the login flow');
+      } else if (error.code === statusCodes.IN_PROGRESS) {
+        // operation (e.g. sign in) is in progress already
+        console.log('Sign in is in progress already');
+      } else if (error.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+        // play services not available or outdated
+        Alert.alert('Error', 'Google Play Services not available or outdated');
+      } else {
+        // some other error happened
+        console.error(error);
+        throw new Error(error.message);
+      }
+    }
+    */
+  };
+
+  const signInWithPhone = async (phoneNumber: string, appVerifier: any) => {
+    try {
+      return await signInWithPhoneNumber(auth, phoneNumber, appVerifier);
+    } catch (error: any) {
+      throw new Error(error.message);
+    }
   };
 
   const logout = async () => {
@@ -89,7 +146,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, signUp, signIn, signInWithGoogle, logout, loading }}>
+    <AuthContext.Provider value={{ user, signUp, signIn, signInWithGoogle, signInWithPhone, logout, loading }}>
       {children}
     </AuthContext.Provider>
   );
