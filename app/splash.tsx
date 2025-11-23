@@ -1,4 +1,3 @@
-// app/splash.tsx
 import { useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { Animated, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -63,7 +62,7 @@ export default function SplashScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
       <View style={styles.content}>
-        <Animated.View 
+        <Animated.View
           style={[
             styles.textContainer,
             {
@@ -82,7 +81,7 @@ export default function SplashScreen() {
           </Text>
         </Animated.View>
 
-        <Animated.View 
+        <Animated.View
           style={[
             styles.buttonContainer,
             {
@@ -91,8 +90,8 @@ export default function SplashScreen() {
             },
           ]}
         >
-          <TouchableOpacity 
-            style={styles.button} 
+          <TouchableOpacity
+            style={styles.button}
             onPress={handleGetStarted}
             activeOpacity={0.8}
           >

@@ -10,7 +10,11 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.anonymous.find-it"
+      "bundleIdentifier": "com.anonymous.find-it",
+      "infoPlist": {
+        "NSCameraUsageDescription": "This app uses the camera to take photos of items you want to track.",
+        "NSLocationWhenInUseUsageDescription": "This app uses your location to track where your items are located."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -21,7 +25,12 @@
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
-      "package": "com.anonymous.findit"
+      "package": "com.anonymous.findit",
+      "permissions": [
+        "CAMERA",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION"
+      ]
     },
     "web": {
       "output": "static",
@@ -42,7 +51,19 @@
         }
       ],
       "@react-native-google-signin/google-signin",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow $(PRODUCT_NAME) to access your camera to take photos of items."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow $(PRODUCT_NAME) to use your location to track where your items are."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

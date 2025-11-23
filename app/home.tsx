@@ -1,18 +1,72 @@
 // app/home.tsx
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Animated, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, Animated, Dimensions, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../contexts/AuthContext';
+
+type TabType = 'items' | 'ai-chat' | 'track';
+
+interface Item {
+  id: string;
+  name: string;
+  imageUri: string;
+  priority: 'low' | 'medium' | 'high';
+  reminderFrequency: string;
+  timestamp: Date;
+  location: {
+    latitude: number;
+    longitude: number;
+    address?: string;
+  } | null;
+  userId: string;
+}
+
+interface NewItemData {
+  imageUri: string;
+  name: string;
+  priority: 'low' | 'medium' | 'high';
+  reminderFrequency: string;
+  location: {
+    latitude: number;
+    longitude: number;
+    address?: string;
+  } | null;
+}
+
+const { width } = Dimensions.get('window');
+
+// Google Maps API Key
+const GOOGLE_MAPS_API_KEY = 'AIzaSyCwPeHey2Vk0aPlX7KE6zzqDYHpjX4spMM';
+
+interface ChatMessage {
+  id: string;
+  text: string;
+  isUser: boolean;
+  timestamp: Date;
+}
 
 export default function HomeScreen() {
   const router = useRouter();
   const { user, logout } = useAuth();
-  const [itemLocation, setItemLocation] = useState('');
+  const [activeTab, setActiveTab] = useState<TabType>('items');
+  const [items, setItems] = useState<Item[]>([]);
+  const [showAddItemForm, setShowAddItemForm] = useState(false);
+  const [newItemData, setNewItemData] = useState<NewItemData | null>(null);
+  const [isRecording, setIsRecording] = useState(false);
+
+  // AI Chat state
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [inputText, setInputText] = useState('');
 
   // Animation Refs
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(50)).current;
+  const pulseAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     Animated.parallel([
@@ -27,7 +81,49 @@ export default function HomeScreen() {
         useNativeDriver: true,
       }),
     ]).start();
+
+    // Request permissions
+    requestPermissions();
   }, []);
+
+  // Local storage only - no Firestore sync
+  // Items are stored in React state and will reset on app restart
+  // To enable Firestore sync, see FIRESTORE_QUICK_SETUP.md
+
+  useEffect(() => {
+    if (isRecording) {
+      Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, {
+            toValue: 1.2,
+            duration: 1000,
+            useNativeDriver: true,
+          }),
+          Animated.timing(pulseAnim, {
+            toValue: 1,
+            duration: 1000,
+            useNativeDriver: true,
+          }),
+        ])
+      ).start();
+    } else {
+      pulseAnim.setValue(1);
+    }
+  }, [isRecording]);
+
+  const requestPermissions = async () => {
+    // Request camera permission
+    const { status: cameraStatus } = await ImagePicker.requestCameraPermissionsAsync();
+    if (cameraStatus !== 'granted') {
+      Alert.alert('Permission Required', 'Camera permission is required to add items.');
+    }
+
+    // Request location permission
+    const { status: locationStatus } = await Location.requestForegroundPermissionsAsync();
+    if (locationStatus !== 'granted') {
+      Alert.alert('Permission Required', 'Location permission is required to track item locations.');
+    }
+  };
 
   const handleLogout = async () => {
     try {
@@ -46,87 +142,542 @@ export default function HomeScreen() {
     return { day, weekday, month };
   };
 
+  const handleAddItemPress = async () => {
+    try {
+      // Launch camera
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets[0]) {
+        // Get current location
+        let locationData = null;
+        try {
+          const location = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          });
+
+          const address = await Location.reverseGeocodeAsync({
+            latitude: location.coords.latitude,
+            longitude: location.coords.longitude,
+          });
+
+          const addressStr = address[0]
+            ? [address[0].street, address[0].city, address[0].region, address[0].country]
+              .filter(Boolean)
+              .join(', ')
+            : 'Address not available';
+
+          locationData = {
+            latitude: location.coords.latitude,
+            longitude: location.coords.longitude,
+            address: addressStr,
+          };
+
+          console.log('Location data:', locationData);
+        } catch (error) {
+          console.log('Location error:', error);
+          Alert.alert('Location Error', 'Could not get your current location. Item will be saved without location.');
+        }
+
+        setNewItemData({
+          imageUri: result.assets[0].uri,
+          name: '',
+          priority: 'medium',
+          reminderFrequency: 'daily',
+          location: locationData,
+        });
+        setShowAddItemForm(true);
+      }
+    } catch (error) {
+      console.error('Camera error:', error);
+      Alert.alert('Error', 'Failed to open camera. Please try again.');
+    }
+  };
+
+  const handleSaveItem = () => {
+    if (!newItemData || !user) return;
+
+    if (!newItemData.name.trim()) {
+      Alert.alert('Error', 'Please enter an item name');
+      return;
+    }
+
+    // Save locally (no Firestore)
+    const newItem: Item = {
+      id: Date.now().toString(),
+      name: newItemData.name.trim(),
+      imageUri: newItemData.imageUri,
+      priority: newItemData.priority,
+      reminderFrequency: newItemData.reminderFrequency,
+      timestamp: new Date(),
+      location: newItemData.location,
+      userId: user.uid,
+    };
+
+    // Add to local state
+    setItems([newItem, ...items]);
+
+    // Reset form
+    setNewItemData(null);
+    setShowAddItemForm(false);
+    Alert.alert('Success', 'Item added successfully!');
+  };
+
+  const handleCancelAddItem = () => {
+    setNewItemData(null);
+    setShowAddItemForm(false);
+  };
+
+  const handleTrackItem = (itemId: string) => {
+    Alert.alert('Track Item', 'Track functionality coming soon!');
+  };
+
+  const handleLogItem = (itemId: string) => {
+    Alert.alert('Log Item', 'Log functionality coming soon!');
+  };
+
+  const toggleRecording = () => {
+    setIsRecording(!isRecording);
+  };
+
   const { day, weekday, month } = getCurrentDate();
 
-  return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
+  const renderItemsTab = () => {
+    if (showAddItemForm && newItemData) {
+      return (
+        <ScrollView style={styles.formContainer}>
+          {/* Item Image */}
+          <View style={styles.imagePreviewContainer}>
+            <Image source={{ uri: newItemData.imageUri }} style={styles.imagePreview} contentFit="cover" />
+          </View>
 
-      <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
-        <Animated.View
-          style={{
-            opacity: fadeAnim,
-            transform: [{ translateY: slideAnim }],
-          }}
-        >
-          {/* Header */}
-          <View style={styles.header}>
-            <View style={styles.dateContainer}>
-              <Text style={styles.dateDay}>{day}</Text>
-              <View>
-                <Text style={styles.dateWeekday}>{weekday}</Text>
-                <Text style={styles.dateMonth}>{month}</Text>
+          {/* Item Name */}
+          <View style={styles.formGroup}>
+            <Text style={styles.formLabel}>Item Name</Text>
+            <TextInput
+              style={styles.formInput}
+              placeholder="Enter item name"
+              placeholderTextColor="#999"
+              value={newItemData.name}
+              onChangeText={(text) => setNewItemData({ ...newItemData, name: text })}
+            />
+          </View>
+
+          {/* Priority */}
+          <View style={styles.formGroup}>
+            <Text style={styles.formLabel}>Priority</Text>
+            <View style={styles.priorityContainer}>
+              {(['low', 'medium', 'high'] as const).map((priority) => (
+                <TouchableOpacity
+                  key={priority}
+                  style={[
+                    styles.priorityButton,
+                    newItemData.priority === priority && styles.priorityButtonActive,
+                  ]}
+                  onPress={() => setNewItemData({ ...newItemData, priority })}
+                >
+                  <Text
+                    style={[
+                      styles.priorityButtonText,
+                      newItemData.priority === priority && styles.priorityButtonTextActive,
+                    ]}
+                  >
+                    {priority.charAt(0).toUpperCase() + priority.slice(1)}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          {/* Reminder Frequency */}
+          <View style={styles.formGroup}>
+            <Text style={styles.formLabel}>Reminder Frequency</Text>
+            <View style={styles.reminderContainer}>
+              {['hourly', 'daily', 'weekly'].map((frequency) => (
+                <TouchableOpacity
+                  key={frequency}
+                  style={[
+                    styles.reminderButton,
+                    newItemData.reminderFrequency === frequency && styles.reminderButtonActive,
+                  ]}
+                  onPress={() => setNewItemData({ ...newItemData, reminderFrequency: frequency })}
+                >
+                  <Text
+                    style={[
+                      styles.reminderButtonText,
+                      newItemData.reminderFrequency === frequency && styles.reminderButtonTextActive,
+                    ]}
+                  >
+                    {frequency.charAt(0).toUpperCase() + frequency.slice(1)}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          {/* Timestamp */}
+          <View style={styles.formGroup}>
+            <Text style={styles.formLabel}>Timestamp</Text>
+            <Text style={styles.timestampText}>{new Date().toLocaleString()}</Text>
+          </View>
+
+          {/* Location */}
+          {newItemData.location ? (
+            <View style={styles.formGroup}>
+              <Text style={styles.formLabel}>Location</Text>
+              <View style={styles.locationContainer}>
+                <Image
+                  source={{
+                    uri: `https://maps.googleapis.com/maps/api/staticmap?center=${newItemData.location.latitude},${newItemData.location.longitude}&zoom=15&size=600x300&maptype=roadmap&markers=color:red%7C${newItemData.location.latitude},${newItemData.location.longitude}&key=${GOOGLE_MAPS_API_KEY}`,
+                  }}
+                  style={styles.mapPreview}
+                  contentFit="cover"
+                  cachePolicy="none"
+                />
+                {newItemData.location.address && (
+                  <Text style={styles.addressText}>{newItemData.location.address}</Text>
+                )}
               </View>
             </View>
-
-            <View style={styles.headerRight}>
-              <TouchableOpacity style={styles.qrButton}>
-                <Ionicons name="qr-code-outline" size={24} color="#000" />
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.avatar} onPress={handleLogout}>
-                <Ionicons name="person" size={24} color="#666" />
-              </TouchableOpacity>
+          ) : (
+            <View style={styles.formGroup}>
+              <Text style={styles.formLabel}>Location</Text>
+              <Text style={styles.addressText}>Location not available</Text>
             </View>
+          )}
+
+          {/* Action Buttons */}
+          <View style={styles.formActions}>
+            <TouchableOpacity style={styles.cancelButton} onPress={handleCancelAddItem}>
+              <Text style={styles.cancelButtonText}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.saveButton} onPress={handleSaveItem}>
+              <Text style={styles.saveButtonText}>Add Item</Text>
+            </TouchableOpacity>
           </View>
+        </ScrollView>
+      );
+    }
 
-          {/* Add Section */}
-          <View style={styles.card}>
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Add - to never lose</Text>
-              <Text style={styles.sectionSubtitle}>Simple one-tap item location</Text>
-
-              <TextInput
-                style={styles.input}
-                placeholder="e.g, Living Room, Bedroom"
-                value={itemLocation}
-                onChangeText={setItemLocation}
-                placeholderTextColor="#999"
-                autoCapitalize="words"
-              />
-
-              <TouchableOpacity style={styles.button}>
-                <Text style={styles.buttonText}>Add Item</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* Log Section */}
-          <View style={styles.card}>
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Log</Text>
-              <Text style={styles.sectionSubtitle}>Log items to update their current location</Text>
-
-              <TouchableOpacity style={styles.button}>
-                <Text style={styles.buttonText}>Track</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* Track Section */}
-          <View style={styles.card}>
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Track</Text>
-              <Text style={styles.sectionSubtitle}>
-                Direct and conversational, reducing anxiety around losing items.
+    return (
+      <View style={styles.itemsContainer}>
+        {items.length === 0 ? (
+          <View style={styles.emptyStateContainer}>
+            <View style={styles.emptyCard}>
+              <Ionicons name="cube-outline" size={48} color="#999" />
+              <Text style={styles.emptyTitle}>No Items Yet</Text>
+              <Text style={styles.emptySubtitle}>
+                Add your first item to start tracking your belongings
               </Text>
-
-              <TouchableOpacity style={styles.button}>
-                <Text style={styles.buttonText}>Track</Text>
+              <TouchableOpacity style={styles.addItemButton} onPress={handleAddItemPress}>
+                <Text style={styles.addItemButtonText}>Add Item</Text>
               </TouchableOpacity>
             </View>
           </View>
-        </Animated.View>
-      </ScrollView>
+        ) : (
+          <ScrollView style={styles.itemsList} contentContainerStyle={styles.itemsListContent}>
+            <Text style={styles.itemsTitle}>Items</Text>
+            <View style={styles.itemsGrid}>
+              {items.map((item) => {
+                const getPriorityStyle = () => {
+                  switch (item.priority) {
+                    case 'low':
+                      return styles.priorityLow;
+                    case 'medium':
+                      return styles.priorityMedium;
+                    case 'high':
+                      return styles.priorityHigh;
+                    default:
+                      return styles.priorityMedium;
+                  }
+                };
+
+                return (
+                  <View key={item.id} style={styles.itemCard}>
+                    <Image source={{ uri: item.imageUri }} style={styles.itemImage} contentFit="cover" />
+                    <View style={styles.itemInfo}>
+                      <Text style={styles.itemName} numberOfLines={1}>{item.name}</Text>
+                      <View style={styles.itemMeta}>
+                        <View style={[styles.priorityBadge, getPriorityStyle()]}>
+                          <Text style={styles.priorityBadgeText}>{item.priority}</Text>
+                        </View>
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </ScrollView>
+        )}
+
+        {/* Floating Add Button (shown when items exist) */}
+        {items.length > 0 && (
+          <TouchableOpacity style={styles.floatingAddButton} onPress={handleAddItemPress}>
+            <Ionicons name="add" size={32} color="#fff" />
+          </TouchableOpacity>
+        )}
+      </View>
+    );
+  };
+
+  const renderAIChatTab = () => {
+    const handleSendMessage = () => {
+      if (!inputText.trim()) return;
+
+      const userMessage: ChatMessage = {
+        id: Date.now().toString(),
+        text: inputText.trim(),
+        isUser: true,
+        timestamp: new Date(),
+      };
+
+      setChatMessages([...chatMessages, userMessage]);
+      setInputText('');
+      Keyboard.dismiss();
+
+      // Simulate AI response (replace with actual AI integration later)
+      setTimeout(() => {
+        const aiMessage: ChatMessage = {
+          id: (Date.now() + 1).toString(),
+          text: "I'm here to help you find your items! Ask me anything about your tracked belongings.",
+          isUser: false,
+          timestamp: new Date(),
+        };
+        setChatMessages(prev => [...prev, aiMessage]);
+      }, 1000);
+    };
+
+    const handleVoicePress = () => {
+      setIsRecording(!isRecording);
+      if (!isRecording) {
+        Alert.alert('Voice Input', 'Voice input feature coming soon!');
+      }
+    };
+
+    return (
+      <KeyboardAvoidingView
+        style={styles.aiChatContainer}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={100}
+      >
+        {/* Chat Messages */}
+        <ScrollView
+          style={styles.chatMessagesContainer}
+          contentContainerStyle={styles.chatMessagesContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          {chatMessages.length === 0 ? (
+            <View style={styles.chatEmptyState}>
+              <View style={styles.chatEmptyIcon}>
+                <Ionicons name="chatbubbles-outline" size={64} color="#ccc" />
+              </View>
+              <Text style={styles.chatEmptyTitle}>Start a Conversation</Text>
+              <Text style={styles.chatEmptySubtitle}>
+                Ask me anything about your items, or use voice to search
+              </Text>
+            </View>
+          ) : (
+            chatMessages.map((message) => (
+              <View
+                key={message.id}
+                style={[
+                  styles.messageBubble,
+                  message.isUser ? styles.userMessage : styles.aiMessage,
+                ]}
+              >
+                <Text style={[
+                  styles.messageText,
+                  message.isUser ? styles.userMessageText : styles.aiMessageText,
+                ]}>
+                  {message.text}
+                </Text>
+              </View>
+            ))
+          )}
+        </ScrollView>
+
+        {/* Input Area */}
+        <View style={styles.chatInputContainer}>
+          <View style={styles.chatInputWrapper}>
+            <TouchableOpacity style={styles.chatIconButton}>
+              <Ionicons name="add" size={24} color="#666" />
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.chatIconButton}>
+              <Ionicons name="search" size={22} color="#666" />
+            </TouchableOpacity>
+
+            <TextInput
+              style={styles.chatInput}
+              placeholder="Ask anything..."
+              placeholderTextColor="#999"
+              value={inputText}
+              onChangeText={setInputText}
+              onSubmitEditing={handleSendMessage}
+              returnKeyType="send"
+              multiline
+            />
+
+            <TouchableOpacity
+              style={[styles.chatSendButton, isRecording && styles.chatSendButtonActive]}
+              onPress={isRecording ? handleVoicePress : handleSendMessage}
+            >
+              <Ionicons
+                name={isRecording ? "stop-circle" : "mic"}
+                size={24}
+                color="#fff"
+              />
+            </TouchableOpacity>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    );
+  };
+
+  const renderTrackTab = () => {
+    return (
+      <View style={styles.trackContainer}>
+        {items.length === 0 ? (
+          <View style={styles.emptyStateContainer}>
+            <View style={styles.emptyCard}>
+              <Ionicons name="navigate-outline" size={48} color="#999" />
+              <Text style={styles.emptyTitle}>No Items to Track</Text>
+              <Text style={styles.emptySubtitle}>
+                Add items first to start tracking them
+              </Text>
+            </View>
+          </View>
+        ) : (
+          <ScrollView style={styles.trackList} contentContainerStyle={styles.trackListContent}>
+            <Text style={styles.trackTitle}>Track Items</Text>
+            {items.map((item) => (
+              <View key={item.id} style={styles.trackCard}>
+                <Image source={{ uri: item.imageUri }} style={styles.trackItemImage} contentFit="cover" />
+                <View style={styles.trackItemInfo}>
+                  <Text style={styles.trackItemName}>{item.name}</Text>
+                  <Text style={styles.trackItemLocation}>
+                    {item.location?.address || 'Location not available'}
+                  </Text>
+                  <View style={styles.trackActions}>
+                    <TouchableOpacity
+                      style={styles.trackActionButton}
+                      onPress={() => handleTrackItem(item.id)}
+                    >
+                      <Ionicons name="navigate" size={16} color="#fff" />
+                      <Text style={styles.trackActionText}>Track</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.logActionButton}
+                      onPress={() => handleLogItem(item.id)}
+                    >
+                      <Ionicons name="create" size={16} color="#000" />
+                      <Text style={styles.logActionText}>Log</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+        )}
+      </View>
+    );
+  };
+
+  return (
+    <SafeAreaView style={styles.container} edges={['top']}>
+      <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
+
+      {/* Header */}
+      <View style={styles.header}>
+        <View style={styles.dateContainer}>
+          <Text style={styles.dateDay}>{day}</Text>
+          <View>
+            <Text style={styles.dateWeekday}>{weekday}</Text>
+            <Text style={styles.dateMonth}>{month}</Text>
+          </View>
+        </View>
+
+        <View style={styles.headerRight}>
+          <TouchableOpacity style={styles.qrButton}>
+            <Ionicons name="qr-code-outline" size={24} color="#000" />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.avatar} onPress={handleLogout}>
+            <Ionicons name="person" size={24} color="#666" />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Content */}
+      <Animated.View
+        style={[
+          styles.content,
+          {
+            opacity: fadeAnim,
+            transform: [{ translateY: slideAnim }],
+          },
+        ]}
+      >
+        {activeTab === 'items' && renderItemsTab()}
+        {activeTab === 'ai-chat' && renderAIChatTab()}
+        {activeTab === 'track' && renderTrackTab()}
+      </Animated.View>
+
+      {/* Floating Bottom Navigation */}
+      <View style={styles.navContainer}>
+        <View style={styles.bottomNav}>
+          <TouchableOpacity
+            style={styles.navItem}
+            onPress={() => setActiveTab('items')}
+          >
+            <View style={[styles.navIconContainer, activeTab === 'items' && styles.navIconActive]}>
+              <Ionicons
+                name={activeTab === 'items' ? 'grid' : 'grid'}
+                size={24}
+                color={activeTab === 'items' ? '#fff' : '#000'}
+              />
+            </View>
+            <Text style={[styles.navLabel, activeTab === 'items' && styles.navLabelActive]}>
+              Items
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.navItem}
+            onPress={() => setActiveTab('ai-chat')}
+          >
+            <View style={[styles.navIconContainer, activeTab === 'ai-chat' && styles.navIconActive]}>
+              <Ionicons
+                name={activeTab === 'ai-chat' ? 'chatbubbles' : 'chatbubbles'}
+                size={24}
+                color={activeTab === 'ai-chat' ? '#fff' : '#000'}
+              />
+            </View>
+            <Text style={[styles.navLabel, activeTab === 'ai-chat' && styles.navLabelActive]}>
+              AI-Chat
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.navItem}
+            onPress={() => setActiveTab('track')}
+          >
+            <View style={[styles.navIconContainer, activeTab === 'track' && styles.navIconActive]}>
+              <Ionicons
+                name="navigate"
+                size={24}
+                color={activeTab === 'track' ? '#fff' : '#000'}
+              />
+            </View>
+            <Text style={[styles.navLabel, activeTab === 'track' && styles.navLabelActive]}>
+              Track
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
     </SafeAreaView>
   );
 }
@@ -136,19 +687,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#ffffff',
   },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 24,
-    paddingBottom: 40,
-  },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    paddingHorizontal: 24,
     paddingTop: 20,
-    paddingBottom: 40,
+    paddingBottom: 20,
   },
   dateContainer: {
     flexDirection: 'row',
@@ -184,57 +729,515 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  card: {
+  content: {
+    flex: 1,
+    marginBottom: 100,
+  },
+  navContainer: {
+    position: 'absolute',
+    bottom: 20,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  bottomNav: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-around',
+    backgroundColor: '#ffffff',
+    borderRadius: 50,
+    paddingVertical: 8,
+    paddingHorizontal: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
+    width: width * 0.70,
+    maxWidth: 320,
+  },
+  navItem: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 4,
+  },
+  navIconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'transparent',
+    marginBottom: 4,
+  },
+  navIconActive: {
+    backgroundColor: '#000',
+  },
+  navLabel: {
+    fontSize: 11,
+    color: '#000',
+    fontWeight: '500',
+  },
+  navLabelActive: {
+    color: '#000',
+    fontWeight: '600',
+  },
+  itemsContainer: {
+    flex: 1,
+  },
+  emptyStateContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  emptyCard: {
     backgroundColor: '#fff',
     borderRadius: 16,
-    padding: 24,
-    marginBottom: 20,
+    padding: 40,
+    alignItems: 'center',
     shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 8,
     elevation: 3,
     borderWidth: 1,
     borderColor: '#f0f0f0',
+    width: '100%',
+    maxWidth: 400,
   },
-  section: {
-    marginBottom: 0,
-  },
-  sectionTitle: {
-    fontSize: 28,
+  emptyTitle: {
+    fontSize: 24,
     fontWeight: 'bold',
     color: '#000',
-    marginBottom: 12,
+    marginTop: 16,
+    marginBottom: 8,
   },
-  sectionSubtitle: {
+  emptySubtitle: {
     fontSize: 16,
     color: '#666',
+    textAlign: 'center',
     marginBottom: 24,
     lineHeight: 22,
   },
-  input: {
-    backgroundColor: '#f8f8f8',
-    borderRadius: 12,
-    padding: 16,
-    fontSize: 16,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
-    color: '#000',
-  },
-  button: {
+  addItemButton: {
     backgroundColor: '#000',
     borderRadius: 12,
     paddingVertical: 16,
     paddingHorizontal: 32,
-    alignSelf: 'flex-start',
   },
-  buttonText: {
+  addItemButtonText: {
     color: '#fff',
     fontSize: 16,
+    fontWeight: '600',
+  },
+  itemsList: {
+    flex: 1,
+  },
+  itemsListContent: {
+    paddingHorizontal: 24,
+    paddingBottom: 20,
+  },
+  itemsTitle: {
+    fontSize: 32,
+    fontWeight: 'bold',
+    color: '#000',
+    marginBottom: 20,
+  },
+  itemsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 16,
+  },
+  itemCard: {
+    width: '47%',
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+    borderWidth: 1,
+    borderColor: '#f0f0f0',
+  },
+  itemImage: {
+    width: '100%',
+    height: 120,
+    backgroundColor: '#f5f5f5',
+  },
+  itemInfo: {
+    padding: 12,
+  },
+  itemName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#000',
+    marginBottom: 8,
+  },
+  itemMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  priorityBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 4,
+  },
+  priorityLow: {
+    backgroundColor: '#E8F5E9',
+  },
+  priorityMedium: {
+    backgroundColor: '#FFF3E0',
+  },
+  priorityHigh: {
+    backgroundColor: '#FFEBEE',
+  },
+  priorityBadgeText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#666',
+  },
+  floatingAddButton: {
+    position: 'absolute',
+    bottom: 20,
+    right: 24,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#000',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  formContainer: {
+    flex: 1,
+    paddingHorizontal: 24,
+  },
+  imagePreviewContainer: {
+    marginBottom: 24,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  imagePreview: {
+    width: '100%',
+    height: 250,
+    backgroundColor: '#f5f5f5',
+  },
+  formGroup: {
+    marginBottom: 24,
+  },
+  formLabel: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#000',
+    marginBottom: 12,
+  },
+  formInput: {
+    backgroundColor: '#f5f5f5',
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    fontSize: 16,
+    color: '#000',
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+  },
+  priorityContainer: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  priorityButton: {
+    flex: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    backgroundColor: '#f5f5f5',
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+    alignItems: 'center',
+  },
+  priorityButtonActive: {
+    backgroundColor: '#000',
+    borderColor: '#000',
+  },
+  priorityButtonText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#666',
+  },
+  priorityButtonTextActive: {
+    color: '#fff',
+  },
+  reminderContainer: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  reminderButton: {
+    flex: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    backgroundColor: '#f5f5f5',
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+    alignItems: 'center',
+  },
+  reminderButtonActive: {
+    backgroundColor: '#000',
+    borderColor: '#000',
+  },
+  reminderButtonText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#666',
+  },
+  reminderButtonTextActive: {
+    color: '#fff',
+  },
+  timestampText: {
+    fontSize: 14,
+    color: '#666',
+    backgroundColor: '#f5f5f5',
+    padding: 12,
+    borderRadius: 8,
+  },
+  locationContainer: {
+    borderRadius: 12,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+  },
+  mapPreview: {
+    width: '100%',
+    height: 200,
+    backgroundColor: '#f5f5f5',
+  },
+  addressText: {
+    padding: 12,
+    fontSize: 14,
+    color: '#666',
+    backgroundColor: '#f9f9f9',
+  },
+  formActions: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 24,
+    marginBottom: 40,
+  },
+  cancelButton: {
+    flex: 1,
+    paddingVertical: 16,
+    borderRadius: 12,
+    backgroundColor: '#f5f5f5',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+  },
+  cancelButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#666',
+  },
+  saveButton: {
+    flex: 1,
+    paddingVertical: 16,
+    borderRadius: 12,
+    backgroundColor: '#000',
+    alignItems: 'center',
+  },
+  saveButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  aiChatContainer: {
+    flex: 1,
+    backgroundColor: '#ffffff',
+  },
+  chatMessagesContainer: {
+    flex: 1,
+  },
+  chatMessagesContent: {
+    paddingHorizontal: 16,
+    paddingTop: 20,
+    paddingBottom: 20,
+  },
+  chatEmptyState: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 100,
+  },
+  chatEmptyIcon: {
+    marginBottom: 20,
+  },
+  chatEmptyTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#000',
+    marginBottom: 8,
+  },
+  chatEmptySubtitle: {
+    fontSize: 16,
+    color: '#666',
+    textAlign: 'center',
+    paddingHorizontal: 40,
+    lineHeight: 22,
+  },
+  messageBubble: {
+    maxWidth: '80%',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 20,
+    marginBottom: 12,
+  },
+  userMessage: {
+    alignSelf: 'flex-end',
+    backgroundColor: '#f0f0f0',
+  },
+  aiMessage: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#f8f8f8',
+  },
+  messageText: {
+    fontSize: 16,
+    lineHeight: 22,
+  },
+  userMessageText: {
+    color: '#000',
+  },
+  aiMessageText: {
+    color: '#000',
+  },
+  chatInputContainer: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    paddingBottom: Platform.OS === 'ios' ? 20 : 12,
+    backgroundColor: '#ffffff',
+    borderTopWidth: 1,
+    borderTopColor: '#f0f0f0',
+  },
+  chatInputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8f8f8',
+    borderRadius: 25,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  chatIconButton: {
+    padding: 4,
+  },
+  chatInput: {
+    flex: 1,
+    fontSize: 16,
+    color: '#000',
+    maxHeight: 100,
+    paddingVertical: 4,
+  },
+  chatSendButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#20B2AA',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  chatSendButtonActive: {
+    backgroundColor: '#ff3b30',
+  },
+  trackContainer: {
+    flex: 1,
+  },
+  trackList: {
+    flex: 1,
+  },
+  trackListContent: {
+    paddingHorizontal: 24,
+    paddingBottom: 20,
+  },
+  trackTitle: {
+    fontSize: 32,
+    fontWeight: 'bold',
+    color: '#000',
+    marginBottom: 20,
+  },
+  trackCard: {
+    flexDirection: 'row',
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+    borderWidth: 1,
+    borderColor: '#f0f0f0',
+  },
+  trackItemImage: {
+    width: 80,
+    height: 80,
+    borderRadius: 8,
+    backgroundColor: '#f5f5f5',
+  },
+  trackItemInfo: {
+    flex: 1,
+    marginLeft: 12,
+    justifyContent: 'space-between',
+  },
+  trackItemName: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#000',
+    marginBottom: 4,
+  },
+  trackItemLocation: {
+    fontSize: 14,
+    color: '#666',
+    marginBottom: 8,
+  },
+  trackActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  trackActionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#000',
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    gap: 6,
+  },
+  trackActionText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  logActionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f5f5f5',
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+  },
+  logActionText: {
+    color: '#000',
+    fontSize: 14,
     fontWeight: '600',
   },
 });

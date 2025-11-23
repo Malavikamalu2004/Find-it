@@ -1,6 +1,9 @@
 // config/firebase.ts
-import { initializeApp } from "firebase/app";
+import ReactNativeAsyncStorage from '@react-native-async-storage/async-storage';
+import { getApp, getApps, initializeApp } from "firebase/app";
 import { getFirestore } from "firebase/firestore";
+// @ts-ignore
+import { getAuth, getReactNativePersistence, initializeAuth } from 'firebase/auth';
 
 // Your web app's Firebase configuration
 const firebaseConfig = {
@@ -13,18 +16,27 @@ const firebaseConfig = {
   measurementId: "G-49SL3LWQSC"
 };
 
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
+// Initialize Firebase - check if already initialized to prevent errors during hot reloads
+const isFirstInit = getApps().length === 0;
+let app;
+if (isFirstInit) {
+  app = initializeApp(firebaseConfig);
+} else {
+  app = getApp();
+}
 
-// Initialize Auth with persistence
-import ReactNativeAsyncStorage from '@react-native-async-storage/async-storage';
-// @ts-ignore
-import { getReactNativePersistence, initializeAuth } from 'firebase/auth';
-
-const auth = initializeAuth(app, {
-  // @ts-ignore
-  persistence: getReactNativePersistence(ReactNativeAsyncStorage)
-});
+// Initialize Auth with persistence - use initializeAuth only on first initialization
+let auth: any;
+if (isFirstInit) {
+  // First time initialization - use initializeAuth with persistence
+  auth = initializeAuth(app, {
+    // @ts-ignore
+    persistence: getReactNativePersistence(ReactNativeAsyncStorage)
+  });
+} else {
+  // Already initialized - just get the existing auth instance
+  auth = getAuth(app);
+}
 
 // Initialize Firestore
 const db = getFirestore(app);
