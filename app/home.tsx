@@ -1,13 +1,18 @@
 // app/home.tsx
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Audio } from 'expo-av';
+import * as FileSystem from 'expo-file-system/legacy';
+
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { useRouter } from 'expo-router';
+import * as Speech from 'expo-speech';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Animated, Dimensions, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Dimensions, Image, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../contexts/AuthContext';
+import { generateResponse } from '../services/ai';
 
 type TabType = 'ai-chat' | 'items' | 'track';
 
@@ -48,6 +53,7 @@ interface ChatMessage {
   text: string;
   isUser: boolean;
   timestamp: Date;
+  imageUri?: string;
 }
 
 export default function HomeScreen() {
@@ -59,11 +65,16 @@ export default function HomeScreen() {
   const [newItemData, setNewItemData] = useState<NewItemData | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [showChatInput, setShowChatInput] = useState(false);
+  const [recording, setRecording] = useState<Audio.Recording | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [pendingItemImage, setPendingItemImage] = useState<string | null>(null);
 
   // AI Chat state
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [voiceTranscript, setVoiceTranscript] = useState('');
+  const inputRef = useRef<TextInput>(null);
 
   // Animation Refs
   const fadeAnim = useRef(new Animated.Value(0)).current;
@@ -88,6 +99,41 @@ export default function HomeScreen() {
 
     // Request permissions
     requestPermissions();
+  }, []);
+
+  const speakResponse = async (text: string) => {
+    try {
+      const savedVoice = await AsyncStorage.getItem('selectedVoice');
+      const options: Speech.SpeechOptions = {};
+      if (savedVoice) {
+        options.voice = savedVoice;
+      }
+      Speech.speak(text, options);
+    } catch (error) {
+      console.error('Speech error:', error);
+      Speech.speak(text);
+    }
+  };
+
+  useEffect(() => {
+    // Set initial welcome message immediately
+    const timer = setTimeout(() => {
+      if (chatMessages.length === 0) {
+        const welcomeText = "Hi! I'm your Find-It assistant. You can ask me about your items, or tap the microphone to talk to me. You can also add new items by showing them to me!";
+        setChatMessages([
+          {
+            id: 'welcome',
+            text: welcomeText,
+            isUser: false,
+            timestamp: new Date(),
+          }
+        ]);
+        // Speak the welcome message
+        speakResponse(welcomeText);
+      }
+    }, 500);
+
+    return () => clearTimeout(timer);
   }, []);
 
   // Local storage only - no Firestore sync
@@ -142,6 +188,12 @@ export default function HomeScreen() {
     const { status: locationStatus } = await Location.requestForegroundPermissionsAsync();
     if (locationStatus !== 'granted') {
       Alert.alert('Permission Required', 'Location permission is required to track item locations.');
+    }
+
+    // Request microphone permission
+    const { status: audioStatus } = await Audio.requestPermissionsAsync();
+    if (audioStatus !== 'granted') {
+      Alert.alert('Permission Required', 'Microphone permission is required for voice assistant.');
     }
   };
 
@@ -276,7 +328,7 @@ export default function HomeScreen() {
         <ScrollView style={styles.formContainer}>
           {/* Item Image */}
           <View style={styles.imagePreviewContainer}>
-            <Image source={{ uri: newItemData.imageUri }} style={styles.imagePreview} contentFit="cover" />
+            <Image source={{ uri: newItemData.imageUri }} style={styles.imagePreview} resizeMode="cover" />
           </View>
 
           {/* Item Name */}
@@ -359,8 +411,7 @@ export default function HomeScreen() {
                     uri: `https://maps.googleapis.com/maps/api/staticmap?center=${newItemData.location.latitude},${newItemData.location.longitude}&zoom=15&size=600x300&maptype=roadmap&markers=color:red%7C${newItemData.location.latitude},${newItemData.location.longitude}&key=${GOOGLE_MAPS_API_KEY}`,
                   }}
                   style={styles.mapPreview}
-                  contentFit="cover"
-                  cachePolicy="none"
+                  resizeMode="cover"
                 />
                 {newItemData.location.address && (
                   <Text style={styles.addressText}>{newItemData.location.address}</Text>
@@ -407,31 +458,56 @@ export default function HomeScreen() {
             <Text style={styles.itemsTitle}>Items</Text>
             <View style={styles.itemsGrid}>
               {items.map((item) => {
-                const getPriorityStyle = () => {
-                  switch (item.priority) {
-                    case 'low':
-                      return styles.priorityLow;
-                    case 'medium':
-                      return styles.priorityMedium;
-                    case 'high':
-                      return styles.priorityHigh;
-                    default:
-                      return styles.priorityMedium;
-                  }
+                const handleLongPressItem = (item: Item) => {
+                  Alert.alert(
+                    'Manage Item',
+                    `What would you like to do with "${item.name}"?`,
+                    [
+                      {
+                        text: 'Cancel',
+                        style: 'cancel',
+                      },
+                      {
+                        text: 'Delete',
+                        style: 'destructive',
+                        onPress: () => {
+                          setItems(prev => prev.filter(i => i.id !== item.id));
+                          Alert.alert('Deleted', `"${item.name}" has been removed.`);
+                        },
+                      },
+                    ]
+                  );
                 };
 
                 return (
-                  <View key={item.id} style={styles.itemCard}>
-                    <Image source={{ uri: item.imageUri }} style={styles.itemImage} contentFit="cover" />
+                  <TouchableOpacity
+                    key={item.id}
+                    style={styles.itemCard}
+                    onLongPress={() => handleLongPressItem(item)}
+                    activeOpacity={0.7}
+                  >
+                    <Image source={{ uri: item.imageUri }} style={styles.itemImage} resizeMode="cover" />
                     <View style={styles.itemInfo}>
                       <Text style={styles.itemName} numberOfLines={1}>{item.name}</Text>
                       <View style={styles.itemMeta}>
-                        <View style={[styles.priorityBadge, getPriorityStyle()]}>
-                          <Text style={styles.priorityBadgeText}>{item.priority}</Text>
-                        </View>
+                        <Ionicons name="location-outline" size={14} color="#666" />
+                        <Text style={styles.itemMetaText} numberOfLines={1}>
+                          {item.location?.address || 'Unknown location'}
+                        </Text>
+                      </View>
+                      <View style={styles.itemMeta}>
+                        <Ionicons name="time-outline" size={14} color="#666" />
+                        <Text style={styles.itemMetaText}>
+                          {item.priority === 'high' ? 'High Priority' :
+                            item.priority === 'medium' ? '30m Check' : '1h Check'}
+                        </Text>
                       </View>
                     </View>
-                  </View>
+                    <View style={[styles.priorityIndicator, {
+                      backgroundColor: item.priority === 'high' ? '#ff3b30' :
+                        item.priority === 'medium' ? '#ffcc00' : '#34c759'
+                    }]} />
+                  </TouchableOpacity>
                 );
               })}
             </View>
@@ -449,52 +525,259 @@ export default function HomeScreen() {
   };
 
   const renderAIChatTab = () => {
-    const handleSendMessage = () => {
-      if (!inputText.trim()) return;
+    const handleImagePick = async () => {
+      Alert.alert(
+        'Add Image',
+        'Choose an option',
+        [
+          {
+            text: 'Camera',
+            onPress: async () => {
+              try {
+                const result = await ImagePicker.launchCameraAsync({
+                  mediaTypes: ['images'],
+                  allowsEditing: true,
+                  aspect: [4, 3],
+                  quality: 0.5,
+                });
+                if (!result.canceled && result.assets[0]) {
+                  setSelectedImage(result.assets[0].uri);
+                  setShowChatInput(true);
+                  setTimeout(() => inputRef.current?.focus(), 500);
+                }
+              } catch (error) {
+                console.error('Camera error:', error);
+              }
+            },
+          },
+          {
+            text: 'Gallery',
+            onPress: async () => {
+              try {
+                const result = await ImagePicker.launchImageLibraryAsync({
+                  mediaTypes: ['images'],
+                  allowsEditing: true,
+                  aspect: [4, 3],
+                  quality: 0.5,
+                });
+                if (!result.canceled && result.assets[0]) {
+                  setSelectedImage(result.assets[0].uri);
+                  setShowChatInput(true);
+                  setTimeout(() => inputRef.current?.focus(), 500);
+                }
+              } catch (error) {
+                console.error('Gallery error:', error);
+              }
+            },
+          },
+          {
+            text: 'Cancel',
+            style: 'cancel',
+          },
+        ]
+      );
+    };
 
+    const handleSendMessage = async () => {
+      if (!inputText.trim() && !selectedImage) return;
+
+      const userText = inputText.trim();
       const userMessage: ChatMessage = {
         id: Date.now().toString(),
-        text: inputText.trim(),
+        text: userText || 'Sent an image',
         isUser: true,
         timestamp: new Date(),
+        imageUri: selectedImage || undefined,
       };
 
-      setChatMessages([...chatMessages, userMessage]);
+      setChatMessages(prev => [...prev, userMessage]);
       setInputText('');
-      Keyboard.dismiss();
+      // If there's an image, save it as pending for potential item addition later in the flow
+      if (selectedImage) {
+        setPendingItemImage(selectedImage);
+      }
 
-      // Simulate AI response (replace with actual AI integration later)
-      setTimeout(() => {
+      Keyboard.dismiss();
+      setIsProcessing(true);
+
+      try {
+        // Convert image to base64 if exists
+        let imageBase64 = undefined;
+        if (selectedImage) {
+          imageBase64 = await FileSystem.readAsStringAsync(selectedImage, {
+            encoding: 'base64',
+          });
+        }
+
+        const response = await generateResponse(userText, items, chatMessages, undefined, imageBase64);
+
+        // Check for ADD_ITEM action
+        let finalText = response;
+        const addItemMatch = response.match(/\[ADD_ITEM: (.*?)\]/);
+
+        if (addItemMatch) {
+          try {
+            const itemData = JSON.parse(addItemMatch[1]);
+            finalText = response.replace(addItemMatch[0], '').trim();
+
+            // Use pending image if available (from start of conversation), otherwise current selected image
+            const imageToUse = pendingItemImage || selectedImage || 'https://via.placeholder.com/150';
+
+            // Add the item
+            const newItem: Item = {
+              id: Date.now().toString(),
+              name: itemData.name,
+              imageUri: imageToUse,
+              priority: itemData.priority || 'medium',
+              reminderFrequency: itemData.reminderFrequency || 'daily',
+              timestamp: new Date(),
+              location: itemData.locationName ? {
+                latitude: 0, // Default/Unknown
+                longitude: 0,
+                address: itemData.locationName
+              } : null,
+              userId: user?.uid || 'anonymous',
+            };
+
+            setItems(prev => [newItem, ...prev]);
+            Alert.alert('Item Added', `Added ${newItem.name} at ${itemData.locationName || 'unknown location'} to your list!`);
+            setPendingItemImage(null); // Clear pending image after use
+          } catch (e) {
+            console.error('Failed to parse ADD_ITEM action', e);
+          }
+        }
+
         const aiMessage: ChatMessage = {
           id: (Date.now() + 1).toString(),
-          text: "I'm here to help you find your items! Ask me anything about your tracked belongings.",
+          text: finalText,
           isUser: false,
           timestamp: new Date(),
         };
         setChatMessages(prev => [...prev, aiMessage]);
-      }, 1000);
+
+        // Speak response
+        speakResponse(finalText);
+
+        setSelectedImage(null);
+      } catch (error) {
+        console.error('Chat error:', error);
+        Alert.alert('Error', 'Failed to get response');
+      } finally {
+        setIsProcessing(false);
+      }
+    };
+
+    const startRecording = async () => {
+      try {
+        await Audio.setAudioModeAsync({
+          allowsRecordingIOS: true,
+          playsInSilentModeIOS: true,
+        });
+
+        const { recording } = await Audio.Recording.createAsync(
+          Audio.RecordingOptionsPresets.HIGH_QUALITY
+        );
+
+        setRecording(recording);
+        setIsRecording(true);
+        setVoiceTranscript('Listening...');
+      } catch (err) {
+        console.error('Failed to start recording', err);
+        Alert.alert('Error', 'Failed to start recording');
+      }
+    };
+
+    const stopRecording = async () => {
+      if (!recording) return;
+
+      setIsRecording(false);
+      setVoiceTranscript('Processing...');
+      setIsProcessing(true);
+
+      try {
+        await recording.stopAndUnloadAsync();
+        const uri = recording.getURI();
+
+        if (uri) {
+          // Convert to base64
+          const base64Audio = await FileSystem.readAsStringAsync(uri, {
+            encoding: 'base64',
+          });
+
+          // Send to Gemini
+          const response = await generateResponse('', items, chatMessages, base64Audio);
+
+          // Parse response for transcription
+          let userText = "🎤 Voice Message";
+          let aiText = response;
+
+          if (response.startsWith("You said:")) {
+            const parts = response.split("\n\n");
+            if (parts.length >= 2) {
+              userText = parts[0].replace("You said:", "").trim();
+              aiText = parts.slice(1).join("\n\n").trim();
+            }
+          }
+
+          // Check for ADD_ITEM action in voice response
+          const addItemMatch = aiText.match(/\[ADD_ITEM: (.*?)\]/);
+          if (addItemMatch) {
+            try {
+              const itemData = JSON.parse(addItemMatch[1]);
+              aiText = aiText.replace(addItemMatch[0], '').trim();
+
+              const newItem: Item = {
+                id: Date.now().toString(),
+                name: itemData.name,
+                imageUri: 'https://via.placeholder.com/150', // No image for voice-only add yet
+                priority: itemData.priority || 'medium',
+                reminderFrequency: itemData.reminderFrequency || 'daily',
+                timestamp: new Date(),
+                location: null,
+                userId: user?.uid || 'anonymous',
+              };
+              setItems(prev => [newItem, ...prev]);
+              Alert.alert('Item Added', `Added ${newItem.name} to your list!`);
+            } catch (e) {
+              console.error('Failed to parse ADD_ITEM action', e);
+            }
+          }
+
+          // Add to chat
+          const userMessage: ChatMessage = {
+            id: Date.now().toString(),
+            text: userText,
+            isUser: true,
+            timestamp: new Date(),
+          };
+
+          const aiMessage: ChatMessage = {
+            id: (Date.now() + 1).toString(),
+            text: aiText,
+            isUser: false,
+            timestamp: new Date(),
+          };
+
+          setChatMessages(prev => [...prev, userMessage, aiMessage]);
+
+          // Speak response
+          speakResponse(aiText);
+        }
+      } catch (error) {
+        console.error('Recording processing error:', error);
+        Alert.alert('Error', 'Failed to process voice command');
+      } finally {
+        setRecording(null);
+        setVoiceTranscript('');
+        setIsProcessing(false);
+      }
     };
 
     const handleVoicePress = () => {
-      if (!isRecording) {
-        // Start recording
-        setIsRecording(true);
-        setVoiceTranscript('Listening...');
-
-        // Simulate voice recognition (replace with actual voice recognition later)
-        setTimeout(() => {
-          setVoiceTranscript('Processing your voice...');
-        }, 2000);
-
-        setTimeout(() => {
-          // This will be replaced with actual voice recognition
-          setIsRecording(false);
-          setVoiceTranscript('');
-        }, 4000);
+      if (isRecording) {
+        stopRecording();
       } else {
-        // Stop recording
-        setIsRecording(false);
-        setVoiceTranscript('');
+        startRecording();
       }
     };
 
@@ -505,50 +788,67 @@ export default function HomeScreen() {
     const handleCloseInput = () => {
       setShowChatInput(false);
       setInputText('');
+      setSelectedImage(null);
     };
 
     return (
       <KeyboardAvoidingView
         style={styles.aiChatContainer}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={100}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 95 : 0}
       >
         {/* Chat Messages */}
         <ScrollView
           style={styles.chatMessagesContainer}
-          contentContainerStyle={styles.chatMessagesContent}
+          contentContainerStyle={[styles.chatMessagesContent, { paddingTop: 0 }]}
           keyboardShouldPersistTaps="handled"
         >
-          {chatMessages.length === 0 && !voiceTranscript ? (
-            <View style={styles.chatEmptyState}>
-              <Text style={styles.chatEmptyTitle}>Voice Assistant</Text>
-              <Text style={styles.chatEmptySubtitle}>
-                Tap the microphone to ask about your items
-              </Text>
-            </View>
-          ) : voiceTranscript ? (
-            <View style={styles.chatEmptyState}>
+          {/* Header inside ScrollView so it scrolls away */}
+          <View style={styles.persistentHeader}>
+            <Text style={styles.chatEmptyTitle}>Voice Assistant</Text>
+            <Text style={styles.chatEmptySubtitle}>
+              Tap the microphone to ask about your items
+            </Text>
+          </View>
+
+          {voiceTranscript ? (
+            <View style={styles.transcriptContainer}>
               <Text style={styles.voiceTranscriptText}>{voiceTranscript}</Text>
             </View>
           ) : (
-            chatMessages.map((message) => (
-              <View
-                key={message.id}
-                style={[
-                  styles.messageBubble,
-                  message.isUser ? styles.userMessage : styles.aiMessage,
-                ]}
-              >
-                <Text
+            <>
+              {chatMessages.map((message) => (
+                <Animated.View
+                  key={message.id}
                   style={[
-                    styles.messageText,
-                    message.isUser ? styles.userMessageText : styles.aiMessageText,
+                    styles.messageBubble,
+                    message.isUser ? styles.userMessage : styles.aiMessage,
                   ]}
                 >
-                  {message.text}
-                </Text>
-              </View>
-            ))
+                  {message.imageUri && (
+                    <Image
+                      source={{ uri: message.imageUri }}
+                      style={{ width: 200, height: 150, borderRadius: 10, marginBottom: 8 }}
+                      resizeMode="cover"
+                    />
+                  )}
+                  <Text
+                    style={[
+                      styles.messageText,
+                      message.isUser ? styles.userMessageText : styles.aiMessageText,
+                    ]}
+                  >
+                    {message.text}
+                  </Text>
+                </Animated.View>
+              ))}
+              {isProcessing && (
+                <View style={[styles.messageBubble, styles.aiMessage, styles.typingIndicatorBubble]}>
+                  <ActivityIndicator size="small" color="#666" />
+                  <Text style={styles.typingText}>Thinking...</Text>
+                </View>
+              )}
+            </>
           )}
         </ScrollView>
 
@@ -586,13 +886,18 @@ export default function HomeScreen() {
             ]}
           >
             <TouchableOpacity
-              style={[styles.voiceButton, isRecording && styles.voiceButtonActive]}
+              style={[
+                styles.voiceButton,
+                isRecording && styles.voiceButtonActive,
+                isProcessing && styles.voiceButtonDisabled
+              ]}
               onPress={handleVoicePress}
+              disabled={isProcessing}
             >
               <Ionicons
-                name={isRecording ? "stop-circle" : "mic"}
+                name={isProcessing ? "ellipsis-horizontal" : (isRecording ? "stop-circle" : "mic")}
                 size={28}
-                color="#000"
+                color={isProcessing ? "#999" : "#000"}
               />
             </TouchableOpacity>
           </Animated.View>
@@ -616,22 +921,33 @@ export default function HomeScreen() {
                 <Ionicons name="close" size={24} color="#666" />
               </TouchableOpacity>
 
+              <TouchableOpacity style={styles.chatIconButton} onPress={handleImagePick}>
+                <Ionicons name="camera-outline" size={24} color="#000" />
+              </TouchableOpacity>
+
+              {selectedImage && (
+                <View style={styles.selectedImagePreview}>
+                  <Image source={{ uri: selectedImage }} style={{ width: 40, height: 40, borderRadius: 4 }} />
+                </View>
+              )}
+
               <TextInput
+                ref={inputRef}
                 style={styles.chatInput}
-                placeholder="Ask anything..."
+                placeholder={selectedImage ? "Add a caption..." : "Type a message..."}
                 placeholderTextColor="#999"
                 value={inputText}
                 onChangeText={setInputText}
                 onSubmitEditing={handleSendMessage}
                 returnKeyType="send"
                 multiline
-                autoFocus
+                maxLength={500}
               />
 
               <TouchableOpacity
                 style={styles.chatSendButton}
                 onPress={handleSendMessage}
-                disabled={!inputText.trim()}
+                disabled={!inputText.trim() && !selectedImage}
               >
                 <Ionicons
                   name="send"
@@ -666,7 +982,7 @@ export default function HomeScreen() {
             <Text style={styles.trackTitle}>Track Items</Text>
             {items.map((item) => (
               <View key={item.id} style={styles.trackCard}>
-                <Image source={{ uri: item.imageUri }} style={styles.trackItemImage} contentFit="cover" />
+                <Image source={{ uri: item.imageUri }} style={styles.trackItemImage} resizeMode="cover" />
                 <View style={styles.trackItemInfo}>
                   <Text style={styles.trackItemName}>{item.name}</Text>
                   <Text style={styles.trackItemLocation}>
@@ -793,8 +1109,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 24,
-    paddingTop: 20,
-    paddingBottom: 20,
+    paddingTop: 0,
+    paddingBottom: 0,
   },
   dateContainer: {
     flexDirection: 'row',
@@ -1175,7 +1491,7 @@ const styles = StyleSheet.create({
     fontSize: 28,
     fontWeight: 'bold',
     color: '#000',
-    marginBottom: 12,
+    marginBottom: 5, // Reduced to 5px
     textAlign: 'center',
   },
   chatEmptySubtitle: {
@@ -1238,6 +1554,12 @@ const styles = StyleSheet.create({
   chatIconButton: {
     padding: 4,
   },
+  selectedImagePreview: {
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+    borderRadius: 4,
+  },
   chatInput: {
     flex: 1,
     fontSize: 16,
@@ -1255,11 +1577,30 @@ const styles = StyleSheet.create({
   },
   bottomActionButtons: {
     position: 'absolute',
-    bottom: 150,
+    bottom: 15,
     left: 0,
     right: 0,
     alignItems: 'center',
     paddingHorizontal: 30,
+  },
+  persistentHeader: {
+    alignItems: 'center',
+    marginBottom: 15, // Increased by 10px
+    marginTop: 15, // "Reduce to 15px" (assuming it was larger or they want 15)
+  },
+  transcriptContainer: {
+    padding: 20,
+    alignItems: 'center',
+  },
+  typingIndicatorBubble: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    width: 120,
+  },
+  typingText: {
+    fontSize: 14,
+    color: '#666',
   },
   plusButtonWrapper: {
     position: 'absolute',
@@ -1286,6 +1627,10 @@ const styles = StyleSheet.create({
   voiceButtonActive: {
     backgroundColor: '#ffebee',
     borderColor: '#ff3b30',
+  },
+  voiceButtonDisabled: {
+    backgroundColor: '#f5f5f5',
+    borderColor: '#e0e0e0',
   },
   floatingPlusButton: {
     width: 60,
@@ -1385,5 +1730,19 @@ const styles = StyleSheet.create({
     color: '#000',
     fontSize: 14,
     fontWeight: '600',
+  },
+  priorityIndicator: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  itemMetaText: {
+    fontSize: 12,
+    color: '#666',
+    marginLeft: 4,
+    flex: 1,
   },
 });
