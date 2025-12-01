@@ -9,7 +9,7 @@ import { Alert, Animated, Dimensions, Keyboard, KeyboardAvoidingView, Platform, 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../contexts/AuthContext';
 
-type TabType = 'items' | 'ai-chat' | 'track';
+type TabType = 'ai-chat' | 'items' | 'track';
 
 interface Item {
   id: string;
@@ -53,20 +53,24 @@ interface ChatMessage {
 export default function HomeScreen() {
   const router = useRouter();
   const { user, logout } = useAuth();
-  const [activeTab, setActiveTab] = useState<TabType>('items');
+  const [activeTab, setActiveTab] = useState<TabType>('ai-chat');
   const [items, setItems] = useState<Item[]>([]);
   const [showAddItemForm, setShowAddItemForm] = useState(false);
   const [newItemData, setNewItemData] = useState<NewItemData | null>(null);
   const [isRecording, setIsRecording] = useState(false);
+  const [showChatInput, setShowChatInput] = useState(false);
 
   // AI Chat state
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
+  const [voiceTranscript, setVoiceTranscript] = useState('');
 
   // Animation Refs
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(50)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const voiceButtonAnim = useRef(new Animated.Value(1)).current;
+  const plusButtonAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
     Animated.parallel([
@@ -111,6 +115,22 @@ export default function HomeScreen() {
     }
   }, [isRecording]);
 
+  // Animate voice button visibility
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(voiceButtonAnim, {
+        toValue: showChatInput ? 0 : 1,
+        duration: 300,
+        useNativeDriver: true,
+      }),
+      Animated.timing(plusButtonAnim, {
+        toValue: showChatInput ? 0 : 1,
+        duration: 300,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [showChatInput]);
+
   const requestPermissions = async () => {
     // Request camera permission
     const { status: cameraStatus } = await ImagePicker.requestCameraPermissionsAsync();
@@ -132,6 +152,10 @@ export default function HomeScreen() {
     } catch (error: any) {
       console.error('Logout error:', error.message);
     }
+  };
+
+  const handleProfilePress = () => {
+    router.push('/profile');
   };
 
   const getCurrentDate = () => {
@@ -452,10 +476,35 @@ export default function HomeScreen() {
     };
 
     const handleVoicePress = () => {
-      setIsRecording(!isRecording);
       if (!isRecording) {
-        Alert.alert('Voice Input', 'Voice input feature coming soon!');
+        // Start recording
+        setIsRecording(true);
+        setVoiceTranscript('Listening...');
+
+        // Simulate voice recognition (replace with actual voice recognition later)
+        setTimeout(() => {
+          setVoiceTranscript('Processing your voice...');
+        }, 2000);
+
+        setTimeout(() => {
+          // This will be replaced with actual voice recognition
+          setIsRecording(false);
+          setVoiceTranscript('');
+        }, 4000);
+      } else {
+        // Stop recording
+        setIsRecording(false);
+        setVoiceTranscript('');
       }
+    };
+
+    const handlePlusPress = () => {
+      setShowChatInput(true);
+    };
+
+    const handleCloseInput = () => {
+      setShowChatInput(false);
+      setInputText('');
     };
 
     return (
@@ -470,15 +519,16 @@ export default function HomeScreen() {
           contentContainerStyle={styles.chatMessagesContent}
           keyboardShouldPersistTaps="handled"
         >
-          {chatMessages.length === 0 ? (
+          {chatMessages.length === 0 && !voiceTranscript ? (
             <View style={styles.chatEmptyState}>
-              <View style={styles.chatEmptyIcon}>
-                <Ionicons name="chatbubbles-outline" size={64} color="#ccc" />
-              </View>
-              <Text style={styles.chatEmptyTitle}>Start a Conversation</Text>
+              <Text style={styles.chatEmptyTitle}>Voice Assistant</Text>
               <Text style={styles.chatEmptySubtitle}>
-                Ask me anything about your items, or use voice to search
+                Tap the microphone to ask about your items
               </Text>
+            </View>
+          ) : voiceTranscript ? (
+            <View style={styles.chatEmptyState}>
+              <Text style={styles.voiceTranscriptText}>{voiceTranscript}</Text>
             </View>
           ) : (
             chatMessages.map((message) => (
@@ -489,10 +539,12 @@ export default function HomeScreen() {
                   message.isUser ? styles.userMessage : styles.aiMessage,
                 ]}
               >
-                <Text style={[
-                  styles.messageText,
-                  message.isUser ? styles.userMessageText : styles.aiMessageText,
-                ]}>
+                <Text
+                  style={[
+                    styles.messageText,
+                    message.isUser ? styles.userMessageText : styles.aiMessageText,
+                  ]}
+                >
                   {message.text}
                 </Text>
               </View>
@@ -500,40 +552,98 @@ export default function HomeScreen() {
           )}
         </ScrollView>
 
-        {/* Input Area */}
-        <View style={styles.chatInputContainer}>
-          <View style={styles.chatInputWrapper}>
-            <TouchableOpacity style={styles.chatIconButton}>
-              <Ionicons name="add" size={24} color="#666" />
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.chatIconButton}>
-              <Ionicons name="search" size={22} color="#666" />
-            </TouchableOpacity>
-
-            <TextInput
-              style={styles.chatInput}
-              placeholder="Ask anything..."
-              placeholderTextColor="#999"
-              value={inputText}
-              onChangeText={setInputText}
-              onSubmitEditing={handleSendMessage}
-              returnKeyType="send"
-              multiline
-            />
-
+        {/* Bottom Action Buttons */}
+        <View style={styles.bottomActionButtons}>
+          {/* Plus Button - Left side */}
+          <Animated.View
+            style={[
+              styles.plusButtonWrapper,
+              {
+                opacity: plusButtonAnim,
+                transform: [{ scale: plusButtonAnim }]
+              }
+            ]}
+          >
             <TouchableOpacity
-              style={[styles.chatSendButton, isRecording && styles.chatSendButtonActive]}
-              onPress={isRecording ? handleVoicePress : handleSendMessage}
+              style={styles.floatingPlusButton}
+              onPress={handlePlusPress}
+            >
+              <Ionicons name="add" size={28} color="#fff" />
+            </TouchableOpacity>
+          </Animated.View>
+
+          {/* Voice Button - Center */}
+          <Animated.View
+            style={[
+              styles.voiceButtonWrapper,
+              {
+                opacity: voiceButtonAnim,
+                transform: [
+                  { scale: voiceButtonAnim },
+                  { scale: isRecording ? pulseAnim : 1 }
+                ]
+              }
+            ]}
+          >
+            <TouchableOpacity
+              style={[styles.voiceButton, isRecording && styles.voiceButtonActive]}
+              onPress={handleVoicePress}
             >
               <Ionicons
                 name={isRecording ? "stop-circle" : "mic"}
-                size={24}
-                color="#fff"
+                size={28}
+                color="#000"
               />
             </TouchableOpacity>
-          </View>
+          </Animated.View>
         </View>
+
+        {/* Input Area - Only show when plus button is pressed */}
+        {showChatInput && (
+          <Animated.View
+            style={[
+              styles.chatInputContainer,
+              {
+                opacity: voiceButtonAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [1, 0]
+                })
+              }
+            ]}
+          >
+            <View style={styles.chatInputWrapper}>
+              <TouchableOpacity style={styles.chatIconButton} onPress={handleCloseInput}>
+                <Ionicons name="close" size={24} color="#666" />
+              </TouchableOpacity>
+
+              <TextInput
+                style={styles.chatInput}
+                placeholder="Ask anything..."
+                placeholderTextColor="#999"
+                value={inputText}
+                onChangeText={setInputText}
+                onSubmitEditing={handleSendMessage}
+                returnKeyType="send"
+                multiline
+                autoFocus
+              />
+
+              <TouchableOpacity
+                style={styles.chatSendButton}
+                onPress={handleSendMessage}
+                disabled={!inputText.trim()}
+              >
+                <Ionicons
+                  name="send"
+                  size={20}
+                  color="#fff"
+                />
+              </TouchableOpacity>
+            </View>
+          </Animated.View>
+        )}
+
+
       </KeyboardAvoidingView>
     );
   };
@@ -605,7 +715,7 @@ export default function HomeScreen() {
           <TouchableOpacity style={styles.qrButton}>
             <Ionicons name="qr-code-outline" size={24} color="#000" />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.avatar} onPress={handleLogout}>
+          <TouchableOpacity style={styles.avatar} onPress={handleProfilePress}>
             <Ionicons name="person" size={24} color="#666" />
           </TouchableOpacity>
         </View>
@@ -621,8 +731,8 @@ export default function HomeScreen() {
           },
         ]}
       >
-        {activeTab === 'items' && renderItemsTab()}
         {activeTab === 'ai-chat' && renderAIChatTab()}
+        {activeTab === 'items' && renderItemsTab()}
         {activeTab === 'track' && renderTrackTab()}
       </Animated.View>
 
@@ -631,34 +741,28 @@ export default function HomeScreen() {
         <View style={styles.bottomNav}>
           <TouchableOpacity
             style={styles.navItem}
-            onPress={() => setActiveTab('items')}
-          >
-            <View style={[styles.navIconContainer, activeTab === 'items' && styles.navIconActive]}>
-              <Ionicons
-                name={activeTab === 'items' ? 'grid' : 'grid'}
-                size={24}
-                color={activeTab === 'items' ? '#fff' : '#000'}
-              />
-            </View>
-            <Text style={[styles.navLabel, activeTab === 'items' && styles.navLabelActive]}>
-              Items
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.navItem}
             onPress={() => setActiveTab('ai-chat')}
           >
             <View style={[styles.navIconContainer, activeTab === 'ai-chat' && styles.navIconActive]}>
               <Ionicons
-                name={activeTab === 'ai-chat' ? 'chatbubbles' : 'chatbubbles'}
+                name={activeTab === 'ai-chat' ? 'mic' : 'mic-outline'}
                 size={24}
                 color={activeTab === 'ai-chat' ? '#fff' : '#000'}
               />
             </View>
-            <Text style={[styles.navLabel, activeTab === 'ai-chat' && styles.navLabelActive]}>
-              AI-Chat
-            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.navItem}
+            onPress={() => setActiveTab('items')}
+          >
+            <View style={[styles.navIconContainer, activeTab === 'items' && styles.navIconActive]}>
+              <Ionicons
+                name={activeTab === 'items' ? 'grid' : 'grid-outline'}
+                size={24}
+                color={activeTab === 'items' ? '#fff' : '#000'}
+              />
+            </View>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -667,14 +771,11 @@ export default function HomeScreen() {
           >
             <View style={[styles.navIconContainer, activeTab === 'track' && styles.navIconActive]}>
               <Ionicons
-                name="navigate"
+                name={activeTab === 'track' ? 'navigate' : 'navigate-outline'}
                 size={24}
                 color={activeTab === 'track' ? '#fff' : '#000'}
               />
             </View>
-            <Text style={[styles.navLabel, activeTab === 'track' && styles.navLabelActive]}>
-              Track
-            </Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -743,45 +844,36 @@ const styles = StyleSheet.create({
   },
   bottomNav: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'space-around',
     backgroundColor: '#ffffff',
     borderRadius: 50,
-    paddingVertical: 8,
-    paddingHorizontal: 24,
+    paddingVertical: 12,
+    paddingHorizontal: 32,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
     shadowRadius: 12,
     elevation: 8,
-    width: width * 0.70,
-    maxWidth: 320,
+    width: width * 0.75,
+    maxWidth: 350,
+    gap: 24,
   },
   navItem: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 4,
+    flex: 1,
   },
   navIconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: 'transparent',
-    marginBottom: 4,
   },
   navIconActive: {
     backgroundColor: '#000',
-  },
-  navLabel: {
-    fontSize: 11,
-    color: '#000',
-    fontWeight: '500',
-  },
-  navLabelActive: {
-    color: '#000',
-    fontWeight: '600',
   },
   itemsContainer: {
     flex: 1,
@@ -1074,15 +1166,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingVertical: 100,
+    paddingBottom: 200,
   },
   chatEmptyIcon: {
     marginBottom: 20,
   },
   chatEmptyTitle: {
-    fontSize: 24,
+    fontSize: 28,
     fontWeight: 'bold',
     color: '#000',
-    marginBottom: 8,
+    marginBottom: 12,
+    textAlign: 'center',
   },
   chatEmptySubtitle: {
     fontSize: 16,
@@ -1090,6 +1184,14 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: 40,
     lineHeight: 22,
+  },
+  voiceTranscriptText: {
+    fontSize: 20,
+    color: '#000',
+    textAlign: 'center',
+    paddingHorizontal: 40,
+    lineHeight: 28,
+    fontWeight: '500',
   },
   messageBubble: {
     maxWidth: '80%',
@@ -1100,18 +1202,18 @@ const styles = StyleSheet.create({
   },
   userMessage: {
     alignSelf: 'flex-end',
-    backgroundColor: '#f0f0f0',
+    backgroundColor: '#000',
   },
   aiMessage: {
     alignSelf: 'flex-start',
-    backgroundColor: '#f8f8f8',
+    backgroundColor: '#f0f0f0',
   },
   messageText: {
     fontSize: 16,
     lineHeight: 22,
   },
   userMessageText: {
-    color: '#000',
+    color: '#fff',
   },
   aiMessageText: {
     color: '#000',
@@ -1147,12 +1249,56 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#20B2AA',
+    backgroundColor: '#000',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  chatSendButtonActive: {
-    backgroundColor: '#ff3b30',
+  bottomActionButtons: {
+    position: 'absolute',
+    bottom: 150,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    paddingHorizontal: 30,
+  },
+  plusButtonWrapper: {
+    position: 'absolute',
+    left: 30,
+  },
+  voiceButtonWrapper: {
+    // Center position (default)
+  },
+  voiceButton: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#ffffff',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 12,
+    elevation: 8,
+    borderWidth: 2,
+    borderColor: '#f0f0f0',
+  },
+  voiceButtonActive: {
+    backgroundColor: '#ffebee',
+    borderColor: '#ff3b30',
+  },
+  floatingPlusButton: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#000',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
   },
   trackContainer: {
     flex: 1,
