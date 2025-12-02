@@ -1,8 +1,12 @@
-// contexts/AuthContext.tsx
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { useRouter, useSegments } from 'expo-router';
 import {
   ConfirmationResult,
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  linkWithCredential,
+  linkWithPhoneNumber,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signInWithPhoneNumber,
@@ -10,8 +14,8 @@ import {
   updateProfile,
   User
 } from 'firebase/auth';
-import { createContext, useContext, useEffect, useState } from 'react';
-import { Alert } from 'react-native';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { Alert, AppState } from 'react-native';
 import { auth } from '../config/firebase';
 
 interface AuthContextType {
@@ -20,14 +24,14 @@ interface AuthContextType {
   signIn: (email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   signInWithPhone: (phoneNumber: string, appVerifier: any) => Promise<ConfirmationResult>;
+  linkEmail: (email: string, password: string) => Promise<void>;
+  linkPhone: (phoneNumber: string, appVerifier: any) => Promise<ConfirmationResult>;
   logout: () => Promise<void>;
   loading: boolean;
+  isAppLocked: boolean;
+  setIsAppLocked: (locked: boolean) => void;
+  authenticate: () => Promise<boolean>;
 }
-
-// Configure Google Sign-In
-// GoogleSignin.configure({
-//   webClientId: '1098464139513-kofnc0j5g6lo9urett2r7lka9ckn1fuk.apps.googleusercontent.com', // Get this from Firebase Console -> Authentication -> Sign-in method -> Google
-// });
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 
@@ -38,6 +42,8 @@ export function useAuth() {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isAppLocked, setIsAppLocked] = useState(false);
+  const appState = useRef(AppState.currentState);
   const router = useRouter();
   const segments = useSegments();
 
@@ -50,6 +56,61 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return unsubscribe;
   }, []);
 
+  // App Lock Logic
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', async (nextAppState) => {
+      if (
+        appState.current.match(/inactive|background/) &&
+        nextAppState === 'active'
+      ) {
+        // App has come to the foreground
+        await checkAppLock();
+      }
+      appState.current = nextAppState;
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [user]);
+
+  const checkAppLock = async () => {
+    if (!user) return;
+
+    try {
+      const enabled = await AsyncStorage.getItem('appLockEnabled');
+      if (enabled === 'true') {
+        setIsAppLocked(true);
+        const success = await authenticate();
+        if (success) {
+          setIsAppLocked(false);
+        }
+      }
+    } catch (error) {
+      console.error('Error checking app lock:', error);
+    }
+  };
+
+  const authenticate = async () => {
+    try {
+      const hasHardware = await LocalAuthentication.hasHardwareAsync();
+      if (!hasHardware) return true;
+
+      const isEnrolled = await LocalAuthentication.isEnrolledAsync();
+      if (!isEnrolled) return true;
+
+      const result = await LocalAuthentication.authenticateAsync({
+        promptMessage: 'Unlock Find-It',
+        fallbackLabel: 'Use Passcode',
+      });
+
+      return result.success;
+    } catch (error) {
+      console.error('Authentication error:', error);
+      return false;
+    }
+  };
+
   useEffect(() => {
     if (loading) return;
 
@@ -57,8 +118,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     if (user && inAuthScreens) {
       // User is signed in and on auth screen, redirect to home
-      // For now, we'll just let them stay where they are
-      // Later when you create a home screen, uncomment this:
       // router.replace('/home');
     } else if (!user && segments[0] !== 'splash' && segments[0] !== 'signin' && segments[0] !== 'signup' && segments[0] !== undefined) {
       // User is not signed in and trying to access protected route
@@ -86,52 +145,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signInWithGoogle = async () => {
     Alert.alert(
       'Google Sign-In Required Native Build',
-      'Google Sign-In cannot run in Expo Go. Please run a development build (npx expo run:ios or npx expo run:android) to test this feature.\n\nUncomment the GoogleSignin code in AuthContext.tsx when running natively.'
+      'Google Sign-In cannot run in Expo Go. Please run a development build (npx expo run:ios or npx expo run:android) to test this feature.'
     );
-    /* 
-    // UNCOMMENT THIS BLOCK WHEN RUNNING NATIVELY
-    try {
-      // Check if your device supports Google Play
-      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-      
-      // Get the users ID token
-      const signInResult = await GoogleSignin.signIn();
-      
-      // Try the new style of getting the idToken (if available in the result object directly)
-      // or fall back to the old way if needed, but usually signIn() returns the user object which contains idToken
-      let idToken = signInResult.data?.idToken;
-      
-      if (!idToken) {
-        throw new Error('No ID token found');
-      }
-  
-      // Create a Google credential with the token
-      const googleCredential = GoogleAuthProvider.credential(idToken);
-  
-      // Sign-in the user with the credential
-      await signInWithCredential(auth, googleCredential);
-    } catch (error: any) {
-      if (error.code === statusCodes.SIGN_IN_CANCELLED) {
-        // user cancelled the login flow
-        console.log('User cancelled the login flow');
-      } else if (error.code === statusCodes.IN_PROGRESS) {
-        // operation (e.g. sign in) is in progress already
-        console.log('Sign in is in progress already');
-      } else if (error.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
-        // play services not available or outdated
-        Alert.alert('Error', 'Google Play Services not available or outdated');
-      } else {
-        // some other error happened
-        console.error(error);
-        throw new Error(error.message);
-      }
-    }
-    */
   };
 
   const signInWithPhone = async (phoneNumber: string, appVerifier: any) => {
     try {
       return await signInWithPhoneNumber(auth, phoneNumber, appVerifier);
+    } catch (error: any) {
+      throw new Error(error.message);
+    }
+  };
+
+  const linkEmail = async (email: string, password: string) => {
+    if (!auth.currentUser) throw new Error('No user logged in');
+    try {
+      const credential = EmailAuthProvider.credential(email, password);
+      await linkWithCredential(auth.currentUser, credential);
+    } catch (error: any) {
+      throw new Error(error.message);
+    }
+  };
+
+  const linkPhone = async (phoneNumber: string, appVerifier: any) => {
+    if (!auth.currentUser) throw new Error('No user logged in');
+    try {
+      return await linkWithPhoneNumber(auth.currentUser, phoneNumber, appVerifier);
     } catch (error: any) {
       throw new Error(error.message);
     }
@@ -146,7 +185,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, signUp, signIn, signInWithGoogle, signInWithPhone, logout, loading }}>
+    <AuthContext.Provider value={{
+      user,
+      signUp,
+      signIn,
+      signInWithGoogle,
+      signInWithPhone,
+      linkEmail,
+      linkPhone,
+      logout,
+      loading,
+      isAppLocked,
+      setIsAppLocked,
+      authenticate
+    }}>
       {children}
     </AuthContext.Provider>
   );

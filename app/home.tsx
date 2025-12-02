@@ -131,7 +131,7 @@ export default function HomeScreen() {
         // Speak the welcome message
         speakResponse(welcomeText);
       }
-    }, 500);
+    }, 5000);
 
     return () => clearTimeout(timer);
   }, []);
@@ -517,7 +517,7 @@ export default function HomeScreen() {
         {/* Floating Add Button (shown when items exist) */}
         {items.length > 0 && (
           <TouchableOpacity style={styles.floatingAddButton} onPress={handleAddItemPress}>
-            <Ionicons name="add" size={32} color="#fff" />
+            <Ionicons name="add" size={27} color="#fff" />
           </TouchableOpacity>
         )}
       </View>
@@ -707,40 +707,49 @@ export default function HomeScreen() {
           // Send to Gemini
           const response = await generateResponse('', items, chatMessages, base64Audio);
 
-          // Parse response for transcription
           let userText = "🎤 Voice Message";
           let aiText = response;
+          let action = null;
 
-          if (response.startsWith("You said:")) {
-            const parts = response.split("\n\n");
-            if (parts.length >= 2) {
-              userText = parts[0].replace("You said:", "").trim();
-              aiText = parts.slice(1).join("\n\n").trim();
+          // Try to parse JSON response for audio
+          try {
+            // Clean up potential markdown code blocks if Gemini wraps JSON in ```json ... ```
+            const cleanResponse = response.replace(/```json\n?|\n?```/g, '').trim();
+            const jsonResponse = JSON.parse(cleanResponse);
+
+            if (jsonResponse.transcription) {
+              userText = jsonResponse.transcription;
             }
+            if (jsonResponse.response) {
+              aiText = jsonResponse.response;
+            }
+            if (jsonResponse.action) {
+              action = jsonResponse.action;
+            }
+          } catch (e) {
+            console.log('Response was not JSON, falling back to raw text', e);
+            // Fallback logic if needed, or just use raw response as aiText
           }
 
-          // Check for ADD_ITEM action in voice response
-          const addItemMatch = aiText.match(/\[ADD_ITEM: (.*?)\]/);
-          if (addItemMatch) {
-            try {
-              const itemData = JSON.parse(addItemMatch[1]);
-              aiText = aiText.replace(addItemMatch[0], '').trim();
-
-              const newItem: Item = {
-                id: Date.now().toString(),
-                name: itemData.name,
-                imageUri: 'https://via.placeholder.com/150', // No image for voice-only add yet
-                priority: itemData.priority || 'medium',
-                reminderFrequency: itemData.reminderFrequency || 'daily',
-                timestamp: new Date(),
-                location: null,
-                userId: user?.uid || 'anonymous',
-              };
-              setItems(prev => [newItem, ...prev]);
-              Alert.alert('Item Added', `Added ${newItem.name} to your list!`);
-            } catch (e) {
-              console.error('Failed to parse ADD_ITEM action', e);
-            }
+          // Handle ADD_ITEM action from JSON
+          if (action && action.type === 'ADD_ITEM' && action.data) {
+            const itemData = action.data;
+            const newItem: Item = {
+              id: Date.now().toString(),
+              name: itemData.name,
+              imageUri: 'https://via.placeholder.com/150', // No image for voice-only add yet
+              priority: itemData.priority || 'medium',
+              reminderFrequency: itemData.reminderFrequency || 'daily',
+              timestamp: new Date(),
+              location: itemData.locationName ? {
+                latitude: 0,
+                longitude: 0,
+                address: itemData.locationName
+              } : null,
+              userId: user?.uid || 'anonymous',
+            };
+            setItems(prev => [newItem, ...prev]);
+            Alert.alert('Item Added', `Added ${newItem.name} to your list!`);
           }
 
           // Add to chat

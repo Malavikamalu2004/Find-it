@@ -1,11 +1,10 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
 // Initialize Gemini
-// TODO: Replace with your actual API key or use an environment variable
-const API_KEY = "AIzaSyBjf9u4lXFtxg60ujQ3CnLj1BIdiduevl8";
+const API_KEY = "AIzaSyCcDw3C13Te9lp8oECVlj-FoVSSLGZsuk0";
 const genAI = new GoogleGenerativeAI(API_KEY);
 
-const model = genAI.getGenerativeModel({ model: "gemini-2.5-pro" });
+const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
 
 export const generateResponse = async (
     userPrompt: string,
@@ -29,10 +28,21 @@ ${itemsContext}
 Answer the user's question about their items. 
 If they ask where something is, provide the location.
 If they ask what they have, list the items.
-If the user's request is audio, start your response with "You said: [transcription of audio]\n\n". Then provide your answer.
-If an image is provided, analyze it to identify items or context that might help the user find something or add an item.
 
-**ADDING ITEMS:**
+**AUDIO INPUTS:**
+If the user's request is audio, you MUST return a JSON object.
+Format:
+{
+  "transcription": "The exact text of what the user said in the audio",
+  "response": "Your response to the user",
+  "action": null | { "type": "ADD_ITEM", "data": { ... } }
+}
+
+**TEXT/IMAGE INPUTS:**
+For text or image inputs, just reply normally with text.
+If you need to add an item via text/image, use the [ADD_ITEM: ...] tag at the end.
+
+**ADDING ITEMS (Audio or Text):**
 If the user wants to track a new item (e.g., "track this", "add this"):
 1. If they provided an image but no name, ask for the name.
 2. Once you have the name, ask "Where did you place it?" or "Where is it located?".
@@ -40,18 +50,9 @@ If the user wants to track a new item (e.g., "track this", "add this"):
    - High: Important item, needs frequent updates.
    - Medium: Check every 30 minutes.
    - Low: Check every hour.
-4. Once you have name, location, and priority, output a JSON action at the END of your response to add it.
-   Format: [ADD_ITEM: {"name": "Item Name", "locationName": "Location Description", "priority": "high" | "medium" | "low", "reminderFrequency": "daily"}]
-   
-Example:
-User: "Track this" (with image of a wallet)
-AI: "I see a wallet. What would you like to name it?"
-User: "My Red Wallet"
-AI: "Got it. Where did you leave your Red Wallet?"
-User: "On the kitchen table"
-AI: "Understood. And what is the priority for this item?"
-User: "High"
-AI: "Okay. I've added your Red Wallet at the kitchen table with High priority. [ADD_ITEM: {"name": "Red Wallet", "locationName": "On the kitchen table", "priority": "high", "reminderFrequency": "daily"}]"
+4. Once you have name, location, and priority:
+   - If Audio: Return JSON with action: { "type": "ADD_ITEM", "data": { "name": "...", "locationName": "...", "priority": "...", "reminderFrequency": "daily" } }
+   - If Text: Output [ADD_ITEM: {"name": "...", "locationName": "...", "priority": "...", "reminderFrequency": "daily"}] at the end.
 
 Keep answers concise, friendly, and helpful.
 `;

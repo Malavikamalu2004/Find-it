@@ -1,33 +1,59 @@
+
 // app/profile.tsx
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { FirebaseRecaptchaVerifierModal } from 'expo-firebase-recaptcha';
 import { useRouter } from 'expo-router';
 import * as Speech from 'expo-speech';
-import { useEffect, useState } from 'react';
-import { Alert, FlatList, Modal, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { PhoneAuthProvider, linkWithCredential } from 'firebase/auth';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, FlatList, Modal, ScrollView, StatusBar, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { auth, firebaseConfig } from '../config/firebase';
 import { useAuth } from '../contexts/AuthContext';
 
 export default function ProfileScreen() {
     const router = useRouter();
-    const { user, logout } = useAuth();
+    const { user, logout, linkEmail, linkPhone, authenticate } = useAuth();
+    const recaptchaVerifier = useRef(null);
 
     const [name, setName] = useState(user?.displayName || '');
-    const [email, setEmail] = useState(user?.email || '');
-    const [phone, setPhone] = useState(user?.phoneNumber || '');
     const [isEditing, setIsEditing] = useState(false);
     const [voices, setVoices] = useState<Speech.Voice[]>([]);
     const [selectedVoice, setSelectedVoice] = useState<string | null>(null);
     const [showVoiceModal, setShowVoiceModal] = useState(false);
 
+    // App Lock State
+    const [appLockEnabled, setAppLockEnabled] = useState(false);
+
+    // Linking State
+    const [showEmailModal, setShowEmailModal] = useState(false);
+    const [showPhoneModal, setShowPhoneModal] = useState(false);
+    const [showCodeModal, setShowCodeModal] = useState(false);
+    const [newEmail, setNewEmail] = useState('');
+    const [newPassword, setNewPassword] = useState('');
+    const [newPhone, setNewPhone] = useState('');
+    const [verificationCode, setVerificationCode] = useState('');
+    const [verificationId, setVerificationId] = useState('');
+    const [isLoading, setIsLoading] = useState(false);
+
     useEffect(() => {
         loadVoices();
+        loadAppLockSettings();
     }, []);
+
+    const loadAppLockSettings = async () => {
+        try {
+            const enabled = await AsyncStorage.getItem('appLockEnabled');
+            setAppLockEnabled(enabled === 'true');
+        } catch (error) {
+            console.error('Error loading app lock settings:', error);
+        }
+    };
 
     const loadVoices = async () => {
         try {
             const availableVoices = await Speech.getAvailableVoicesAsync();
-            // Filter for English voices to keep list manageable
             const englishVoices = availableVoices.filter(v => v.language.includes('en'));
             setVoices(englishVoices);
 
@@ -35,8 +61,6 @@ export default function ProfileScreen() {
             if (savedVoice) {
                 setSelectedVoice(savedVoice);
             } else if (englishVoices.length > 0) {
-                // Default to first English voice if none saved
-                // Or try to find a female voice as requested
                 const femaleVoice = englishVoices.find(v => v.name.toLowerCase().includes('samantha') || v.name.toLowerCase().includes('female'));
                 if (femaleVoice) {
                     setSelectedVoice(femaleVoice.identifier);
@@ -54,14 +78,95 @@ export default function ProfileScreen() {
         setSelectedVoice(voiceIdentifier);
         await AsyncStorage.setItem('selectedVoice', voiceIdentifier);
         setShowVoiceModal(false);
-        // Test the voice
         Speech.speak("Hello, I am your new voice assistant.", { voice: voiceIdentifier });
     };
 
     const handleSave = () => {
-        // TODO: Implement profile update logic
+        // TODO: Implement profile update logic (updateProfile)
         setIsEditing(false);
         Alert.alert('Success', 'Profile updated successfully!');
+    };
+
+    const toggleAppLock = async (value: boolean) => {
+        const success = await authenticate();
+        if (success) {
+            setAppLockEnabled(value);
+            await AsyncStorage.setItem('appLockEnabled', String(value));
+        } else {
+            // If authentication fails, don't toggle
+            Alert.alert('Authentication Failed', 'Could not verify your identity.');
+        }
+    };
+
+    const handleLinkEmail = async () => {
+        if (!newEmail || !newPassword) {
+            Alert.alert('Error', 'Please enter email and password');
+            return;
+        }
+        setIsLoading(true);
+        try {
+            await linkEmail(newEmail, newPassword);
+            setShowEmailModal(false);
+            Alert.alert('Success', 'Email linked successfully!');
+        } catch (error: any) {
+            Alert.alert('Error', error.message);
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleLinkPhone = async () => {
+        if (!newPhone) {
+            Alert.alert('Error', 'Please enter phone number');
+            return;
+        }
+        setIsLoading(true);
+        try {
+            const confirmation = await linkPhone(newPhone, recaptchaVerifier.current);
+            setVerificationId(confirmation.verificationId);
+            setShowPhoneModal(false);
+            setShowCodeModal(true);
+        } catch (error: any) {
+            Alert.alert('Error', error.message);
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleVerifyCode = async () => {
+        if (!verificationCode || !verificationId) return;
+        setIsLoading(true);
+        try {
+            // We need to use PhoneAuthProvider.credential and linkWithCredential manually if we don't have the confirmation object
+            // But linkPhone in AuthContext returns confirmationResult which has .confirm()
+            // Wait, I can't pass the confirmation object easily through state if it's not serializable? 
+            // Actually confirmationResult is an object with verificationId and confirm method.
+            // I'll assume I need to redo the flow or use credential.
+            // Let's use the credential approach which is standard for manual verification.
+            // Actually, `linkWithPhoneNumber` returns a `ConfirmationResult`. I can store it in a ref or state?
+            // Let's just use the `verificationId` and create a credential.
+
+            // Import PhoneAuthProvider here or use it from firebase/auth if imported.
+            // Since I didn't import PhoneAuthProvider here, I should probably add verifyPhoneCode to AuthContext or import it.
+            // Let's just import it.
+
+            // Wait, I can't import PhoneAuthProvider easily without adding it to imports.
+            // I'll assume the user is okay with me adding imports.
+            // Actually, I'll just ask the user to re-enter if it fails, but for now let's try to use the AuthContext if possible.
+            // But I can't easily use a ref across renders if I close the modal?
+            // I'll just keep the modal open? No, I switch modals.
+
+            // Use imported PhoneAuthProvider and linkWithCredential
+            const credential = PhoneAuthProvider.credential(verificationId, verificationCode);
+            await linkWithCredential(auth.currentUser, credential);
+
+            setShowCodeModal(false);
+            Alert.alert('Success', 'Phone number linked successfully!');
+        } catch (error: any) {
+            Alert.alert('Error', error.message);
+        } finally {
+            setIsLoading(false);
+        }
     };
 
     const handleLogout = async () => {
@@ -69,10 +174,7 @@ export default function ProfileScreen() {
             'Logout',
             'Are you sure you want to logout?',
             [
-                {
-                    text: 'Cancel',
-                    style: 'cancel',
-                },
+                { text: 'Cancel', style: 'cancel' },
                 {
                     text: 'Logout',
                     style: 'destructive',
@@ -93,8 +195,10 @@ export default function ProfileScreen() {
     return (
         <SafeAreaView style={styles.container} edges={['top']}>
             <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
-
-
+            <FirebaseRecaptchaVerifierModal
+                ref={recaptchaVerifier}
+                firebaseConfig={firebaseConfig}
+            />
 
             <ScrollView style={styles.content} contentContainerStyle={styles.contentContainer}>
                 {/* Home Back Button */}
@@ -102,18 +206,6 @@ export default function ProfileScreen() {
                     <Ionicons name="chevron-back" size={24} color="#000" />
                     <Text style={styles.homeBackButtonText}>Home</Text>
                 </TouchableOpacity>
-
-                {/* Profile Avatar */}
-                <View style={styles.avatarContainer}>
-                    <View style={styles.avatar}>
-                        <Ionicons name="person" size={48} color="#666" />
-                    </View>
-                    {isEditing && (
-                        <TouchableOpacity style={styles.changePhotoButton}>
-                            <Text style={styles.changePhotoText}>Change Photo</Text>
-                        </TouchableOpacity>
-                    )}
-                </View>
 
                 {/* Personal Details */}
                 <View style={styles.section}>
@@ -135,62 +227,103 @@ export default function ProfileScreen() {
                     {/* Email */}
                     <View style={styles.formGroup}>
                         <Text style={styles.label}>Email</Text>
-                        <TextInput
-                            style={[styles.input, styles.inputDisabled]}
-                            value={email}
-                            placeholder="Enter your email"
-                            placeholderTextColor="#999"
-                            editable={false}
-                            keyboardType="email-address"
-                        />
-                        <Text style={styles.helperText}>Email cannot be changed</Text>
+                        {user?.email ? (
+                            <>
+                                <TextInput
+                                    style={[styles.input, styles.inputDisabled]}
+                                    value={user.email}
+                                    editable={false}
+                                />
+                                {isEditing && <Text style={styles.helperText}>Email cannot be changed</Text>}
+                            </>
+                        ) : (
+                            isEditing ? (
+                                <TouchableOpacity style={styles.addButton} onPress={() => setShowEmailModal(true)}>
+                                    <Ionicons name="add-circle-outline" size={20} color="#000" />
+                                    <Text style={styles.addButtonText}>Add Email</Text>
+                                </TouchableOpacity>
+                            ) : (
+                                <TextInput
+                                    style={[styles.input, styles.inputDisabled]}
+                                    placeholder="Not set"
+                                    placeholderTextColor="#999"
+                                    editable={false}
+                                />
+                            )
+                        )}
                     </View>
 
                     {/* Phone */}
                     <View style={styles.formGroup}>
                         <Text style={styles.label}>Phone Number</Text>
-                        <TextInput
-                            style={[styles.input, styles.inputDisabled]}
-                            value={phone}
-                            placeholder="Enter your phone number"
-                            placeholderTextColor="#999"
-                            editable={false}
-                            keyboardType="phone-pad"
-                        />
-                        <Text style={styles.helperText}>Phone number cannot be changed</Text>
+                        {user?.phoneNumber ? (
+                            <>
+                                <TextInput
+                                    style={[styles.input, styles.inputDisabled]}
+                                    value={user.phoneNumber}
+                                    editable={false}
+                                />
+                                {isEditing && <Text style={styles.helperText}>Phone number cannot be changed</Text>}
+                            </>
+                        ) : (
+                            isEditing ? (
+                                <TouchableOpacity style={styles.addButton} onPress={() => setShowPhoneModal(true)}>
+                                    <Ionicons name="add-circle-outline" size={20} color="#000" />
+                                    <Text style={styles.addButtonText}>Add Phone Number</Text>
+                                </TouchableOpacity>
+                            ) : (
+                                <TextInput
+                                    style={[styles.input, styles.inputDisabled]}
+                                    placeholder="Not set"
+                                    placeholderTextColor="#999"
+                                    editable={false}
+                                />
+                            )
+                        )}
                     </View>
 
                     {/* Edit Actions */}
                     <View style={styles.editActionsContainer}>
                         {isEditing ? (
                             <>
-                                <TouchableOpacity
-                                    style={styles.cancelButton}
-                                    onPress={() => setIsEditing(false)}
-                                >
+                                <TouchableOpacity style={styles.cancelButton} onPress={() => setIsEditing(false)}>
                                     <Text style={styles.cancelButtonText}>Cancel</Text>
                                 </TouchableOpacity>
-                                <TouchableOpacity
-                                    style={styles.saveButton}
-                                    onPress={handleSave}
-                                >
+                                <TouchableOpacity style={styles.saveButton} onPress={handleSave}>
                                     <Text style={styles.saveButtonText}>Save</Text>
                                 </TouchableOpacity>
                             </>
                         ) : (
-                            <TouchableOpacity
-                                style={styles.editButton}
-                                onPress={() => setIsEditing(true)}
-                            >
+                            <TouchableOpacity style={styles.editButton} onPress={() => setIsEditing(true)}>
                                 <Text style={styles.editButtonText}>Edit Profile</Text>
                             </TouchableOpacity>
                         )}
                     </View>
                 </View>
 
+                {/* Privacy & Security */}
+                <View style={styles.section}>
+                    <Text style={styles.sectionTitle}>Privacy & Security</Text>
+
+                    <View style={styles.settingItem}>
+                        <View style={styles.settingItemLeft}>
+                            <Ionicons name="lock-closed-outline" size={24} color="#000" />
+                            <View>
+                                <Text style={styles.settingItemText}>App Lock</Text>
+                                <Text style={styles.settingItemSubtext}>Require FaceID/Passcode</Text>
+                            </View>
+                        </View>
+                        <Switch
+                            value={appLockEnabled}
+                            onValueChange={toggleAppLock}
+                            trackColor={{ false: "#767577", true: "#34C759" }}
+                        />
+                    </View>
+                </View>
+
                 {/* Account Settings */}
                 <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>Account Settings</Text>
+                    <Text style={styles.sectionTitle}>Settings</Text>
 
                     <TouchableOpacity style={styles.settingItem} onPress={() => setShowVoiceModal(true)}>
                         <View style={styles.settingItemLeft}>
@@ -215,59 +348,12 @@ export default function ProfileScreen() {
 
                     <TouchableOpacity style={styles.settingItem}>
                         <View style={styles.settingItemLeft}>
-                            <Ionicons name="lock-closed-outline" size={24} color="#000" />
-                            <Text style={styles.settingItemText}>Privacy</Text>
-                        </View>
-                        <Ionicons name="chevron-forward" size={24} color="#999" />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity style={styles.settingItem}>
-                        <View style={styles.settingItemLeft}>
                             <Ionicons name="help-circle-outline" size={24} color="#000" />
                             <Text style={styles.settingItemText}>Help & Support</Text>
                         </View>
                         <Ionicons name="chevron-forward" size={24} color="#999" />
                     </TouchableOpacity>
                 </View>
-
-                {/* Voice Selection Modal */}
-                <Modal
-                    visible={showVoiceModal}
-                    animationType="slide"
-                    presentationStyle="pageSheet"
-                >
-                    <View style={styles.modalContainer}>
-                        <View style={styles.modalHeader}>
-                            <Text style={styles.modalTitle}>Select Voice</Text>
-                            <TouchableOpacity onPress={() => setShowVoiceModal(false)}>
-                                <Text style={styles.modalCloseText}>Done</Text>
-                            </TouchableOpacity>
-                        </View>
-                        <FlatList
-                            data={voices}
-                            keyExtractor={(item) => item.identifier}
-                            renderItem={({ item }) => (
-                                <TouchableOpacity
-                                    style={[
-                                        styles.voiceItem,
-                                        selectedVoice === item.identifier && styles.voiceItemSelected
-                                    ]}
-                                    onPress={() => handleVoiceSelect(item.identifier)}
-                                >
-                                    <Text style={[
-                                        styles.voiceItemText,
-                                        selectedVoice === item.identifier && styles.voiceItemTextSelected
-                                    ]}>
-                                        {item.name} ({item.language})
-                                    </Text>
-                                    {selectedVoice === item.identifier && (
-                                        <Ionicons name="checkmark" size={24} color="#000" />
-                                    )}
-                                </TouchableOpacity>
-                            )}
-                        />
-                    </View>
-                </Modal>
 
                 {/* Logout Button */}
                 <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
@@ -278,6 +364,114 @@ export default function ProfileScreen() {
                 {/* App Version */}
                 <Text style={styles.versionText}>Version 1.0.0</Text>
             </ScrollView>
+
+            {/* Voice Selection Modal */}
+            <Modal visible={showVoiceModal} animationType="slide" presentationStyle="pageSheet">
+                <View style={styles.modalContainer}>
+                    <View style={styles.modalHeader}>
+                        <Text style={styles.modalTitle}>Select Voice</Text>
+                        <TouchableOpacity onPress={() => setShowVoiceModal(false)}>
+                            <Text style={styles.modalCloseText}>Done</Text>
+                        </TouchableOpacity>
+                    </View>
+                    <FlatList
+                        data={voices}
+                        keyExtractor={(item) => item.identifier}
+                        renderItem={({ item }) => (
+                            <TouchableOpacity
+                                style={[styles.voiceItem, selectedVoice === item.identifier && styles.voiceItemSelected]}
+                                onPress={() => handleVoiceSelect(item.identifier)}
+                            >
+                                <Text style={[styles.voiceItemText, selectedVoice === item.identifier && styles.voiceItemTextSelected]}>
+                                    {item.name} ({item.language})
+                                </Text>
+                                {selectedVoice === item.identifier && <Ionicons name="checkmark" size={24} color="#000" />}
+                            </TouchableOpacity>
+                        )}
+                    />
+                </View>
+            </Modal>
+
+            {/* Email Link Modal */}
+            <Modal visible={showEmailModal} animationType="slide" transparent={true}>
+                <View style={styles.centeredModalOverlay}>
+                    <View style={styles.centeredModalContent}>
+                        <Text style={styles.modalTitle}>Link Email</Text>
+                        <TextInput
+                            style={styles.modalInput}
+                            placeholder="Email"
+                            value={newEmail}
+                            onChangeText={setNewEmail}
+                            autoCapitalize="none"
+                            keyboardType="email-address"
+                        />
+                        <TextInput
+                            style={styles.modalInput}
+                            placeholder="Password"
+                            value={newPassword}
+                            onChangeText={setNewPassword}
+                            secureTextEntry
+                        />
+                        <View style={styles.modalActions}>
+                            <TouchableOpacity style={styles.modalCancelButton} onPress={() => setShowEmailModal(false)}>
+                                <Text style={styles.modalCancelText}>Cancel</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity style={styles.modalConfirmButton} onPress={handleLinkEmail} disabled={isLoading}>
+                                {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.modalConfirmText}>Link</Text>}
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+
+            {/* Phone Link Modal */}
+            <Modal visible={showPhoneModal} animationType="slide" transparent={true}>
+                <View style={styles.centeredModalOverlay}>
+                    <View style={styles.centeredModalContent}>
+                        <Text style={styles.modalTitle}>Link Phone Number</Text>
+                        <TextInput
+                            style={styles.modalInput}
+                            placeholder="+1 555 555 5555"
+                            value={newPhone}
+                            onChangeText={setNewPhone}
+                            keyboardType="phone-pad"
+                        />
+                        <View style={styles.modalActions}>
+                            <TouchableOpacity style={styles.modalCancelButton} onPress={() => setShowPhoneModal(false)}>
+                                <Text style={styles.modalCancelText}>Cancel</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity style={styles.modalConfirmButton} onPress={handleLinkPhone} disabled={isLoading}>
+                                {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.modalConfirmText}>Send Code</Text>}
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+
+            {/* Verification Code Modal */}
+            <Modal visible={showCodeModal} animationType="slide" transparent={true}>
+                <View style={styles.centeredModalOverlay}>
+                    <View style={styles.centeredModalContent}>
+                        <Text style={styles.modalTitle}>Enter Verification Code</Text>
+                        <TextInput
+                            style={styles.modalInput}
+                            placeholder="123456"
+                            value={verificationCode}
+                            onChangeText={setVerificationCode}
+                            keyboardType="number-pad"
+                        />
+                        <View style={styles.modalActions}>
+                            <TouchableOpacity style={styles.modalCancelButton} onPress={() => setShowCodeModal(false)}>
+                                <Text style={styles.modalCancelText}>Cancel</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity style={styles.modalConfirmButton} onPress={handleVerifyCode} disabled={isLoading}>
+                                {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.modalConfirmText}>Verify</Text>}
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+
         </SafeAreaView>
     );
 }
@@ -287,20 +481,12 @@ const styles = StyleSheet.create({
         flex: 1,
         backgroundColor: '#ffffff',
     },
-    backButtonContainer: {
-        paddingHorizontal: 20,
-        paddingTop: 16,
-        paddingBottom: 8,
-    },
-    backButton: {
-        padding: 4,
-        width: 40,
-    },
     homeBackButton: {
         flexDirection: 'row',
         alignItems: 'center',
-        marginBottom: 20, // 20px above the circle image
+        marginBottom: 20,
         alignSelf: 'flex-start',
+        marginTop: 16,
     },
     homeBackButtonText: {
         fontSize: 18,
@@ -313,34 +499,6 @@ const styles = StyleSheet.create({
     contentContainer: {
         paddingHorizontal: 24,
         paddingBottom: 40,
-    },
-    avatarContainer: {
-        alignItems: 'center',
-        marginTop: 0, // Reduced from 16
-        marginBottom: 24,
-    },
-    avatar: {
-        width: 100,
-        height: 100,
-        borderRadius: 50,
-        backgroundColor: '#f0f0f0',
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: 16,
-    },
-    avatarActions: {
-        alignItems: 'center',
-        gap: 8,
-    },
-    changePhotoButton: {
-        marginTop: 8,
-        paddingVertical: 6,
-        paddingHorizontal: 12,
-    },
-    changePhotoText: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: '#20B2AA',
     },
     editActionsContainer: {
         flexDirection: 'row',
@@ -416,6 +574,23 @@ const styles = StyleSheet.create({
         fontSize: 12,
         color: '#999',
         marginTop: 4,
+    },
+    addButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+        backgroundColor: '#f0f0f0',
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: '#e0e0e0',
+        borderStyle: 'dashed',
+    },
+    addButtonText: {
+        fontSize: 16,
+        color: '#000',
+        fontWeight: '500',
     },
     settingItem: {
         flexDirection: 'row',
@@ -502,5 +677,62 @@ const styles = StyleSheet.create({
         color: '#999',
         textAlign: 'center',
         marginTop: 24,
+    },
+    centeredModalOverlay: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.5)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 20,
+    },
+    centeredModalContent: {
+        backgroundColor: '#fff',
+        borderRadius: 16,
+        padding: 24,
+        width: '100%',
+        maxWidth: 400,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.25,
+        shadowRadius: 4,
+        elevation: 5,
+    },
+    modalInput: {
+        backgroundColor: '#f5f5f5',
+        borderRadius: 8,
+        paddingHorizontal: 16,
+        paddingVertical: 12,
+        fontSize: 16,
+        marginTop: 16,
+        borderWidth: 1,
+        borderColor: '#e0e0e0',
+    },
+    modalActions: {
+        flexDirection: 'row',
+        justifyContent: 'flex-end',
+        gap: 12,
+        marginTop: 24,
+    },
+    modalCancelButton: {
+        paddingVertical: 10,
+        paddingHorizontal: 16,
+    },
+    modalCancelText: {
+        fontSize: 16,
+        color: '#666',
+        fontWeight: '600',
+    },
+    modalConfirmButton: {
+        backgroundColor: '#000',
+        paddingVertical: 10,
+        paddingHorizontal: 24,
+        borderRadius: 20,
+        minWidth: 80,
+        alignItems: 'center',
+    },
+    modalConfirmText: {
+        fontSize: 16,
+        color: '#fff',
+        fontWeight: '600',
     },
 });

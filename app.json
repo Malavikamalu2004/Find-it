@@ -13,7 +13,8 @@
       "bundleIdentifier": "com.anonymous.find-it",
       "infoPlist": {
         "NSCameraUsageDescription": "This app uses the camera to take photos of items you want to track.",
-        "NSLocationWhenInUseUsageDescription": "This app uses your location to track where your items are located."
+        "NSLocationWhenInUseUsageDescription": "This app uses your location to track where your items are located.",
+        "NSFaceIDUsageDescription": "This app uses Face ID to lock and unlock the application."
       }
     },
     "android": {
